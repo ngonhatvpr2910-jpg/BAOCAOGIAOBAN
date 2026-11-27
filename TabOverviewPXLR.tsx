@@ -32,7 +32,7 @@ import {
 import { ExecutiveSummaryCard } from './ExecutiveSummaryCard';
 import { ExcelComparisonCharts } from './ExcelComparisonCharts';
 
-import { findWeekColumnInMatrices, getWeeksForMonth } from './executiveSummaryService';
+import { findWeekColumnInMatrices, getWeeksForMonth, getCurrentOperationalPeriod } from './executiveSummaryService';
 
 interface TabOverviewProps {
   onOpenReportModal: () => void;
@@ -45,9 +45,10 @@ export const TabOverviewPXLR: React.FC<TabOverviewProps> = ({
 }) => {
   const { consolidatedPXLR, monthlyHistory, weeklyHistory, selectedDate, dataVersion, qualityMetrics, dashboardMonthIndex0 } = useProduction();
   const [chartViewMode, setChartViewMode] = useState<'output' | 'labor' | 'attendance' | 'defect'>('output');
-  const [selectedWeek, setSelectedWeek] = useState<string>('W41');
+  const [selectedWeek, setSelectedWeek] = useState<string>(() => getCurrentOperationalPeriod().weekKey);
   const [overviewScope, setOverviewScope] = useState<'day' | 'week'>('day');
   const [syncVersion, setSyncVersion] = useState(0);
+  const prevOperationalWeekRef = React.useRef<string>(selectedWeek);
 
   // Lắng nghe cập nhật tức thời khi người dùng chỉnh sửa trong tab DCBG hoặc DCRO
   useEffect(() => {
@@ -61,6 +62,16 @@ export const TabOverviewPXLR: React.FC<TabOverviewProps> = ({
       window.removeEventListener('storage', handleUpdate);
     };
   }, []);
+
+  useEffect(() => {
+    const nextOpWeek = getCurrentOperationalPeriod().weekKey;
+    if (prevOperationalWeekRef.current !== nextOpWeek) {
+      if (selectedWeek === prevOperationalWeekRef.current) {
+        setSelectedWeek(nextOpWeek);
+      }
+      prevOperationalWeekRef.current = nextOpWeek;
+    }
+  }, [dataVersion, syncVersion, selectedWeek]);
 
   const activeData = React.useMemo(() => {
     if (overviewScope === 'day') {
@@ -384,7 +395,7 @@ export const TabOverviewPXLR: React.FC<TabOverviewProps> = ({
                 aria-label="Chọn tuần đối chiếu"
                 className="bg-white text-slate-800 text-xs font-bold px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-xs cursor-pointer outline-hidden"
               >
-                {getWeeksForMonth(String((dashboardMonthIndex0 ?? 9) + 1)).map(w => (
+                {Array.from(new Set([...getWeeksForMonth(String((dashboardMonthIndex0 ?? 10) + 1)), selectedWeek])).map(w => (
                   <option key={w} value={w}>{w}</option>
                 ))}
               </select>

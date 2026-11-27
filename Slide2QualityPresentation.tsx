@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Slide2QualityData, QualityGroupCharts, Slide2QualityItem } from './types';
 import { PowerPointQualityChart } from './PowerPointQualityChart';
 import { Calendar, Layers, Activity, Sparkles, Edit3, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { getCurrentOperationalPeriod } from './executiveSummaryService';
 
 interface Slide2QualityPresentationProps {
   data: Slide2QualityData;
@@ -41,12 +42,36 @@ export const Slide2QualityPresentation: React.FC<Slide2QualityPresentationProps>
     return 0;
   });
 
-  // Slider state for Week view - Khởi tạo tự động trỏ ngay đến khung 4 tuần kết thúc ở Tuần 45 (Hiện tại)
+  const [cutoffVersion, setCutoffVersion] = useState(0);
+  useEffect(() => {
+    const onUpdated = () => setCutoffVersion(v => v + 1);
+    window.addEventListener('production-data-updated', onUpdated);
+    window.addEventListener('storage', onUpdated);
+    return () => {
+      window.removeEventListener('production-data-updated', onUpdated);
+      window.removeEventListener('storage', onUpdated);
+    };
+  }, []);
+
+  const currentPeriod = useMemo(() => getCurrentOperationalPeriod(), [cutoffVersion]);
+  const operationalWeekKey = currentPeriod.weekKey;
+  const operationalMonthLabel = currentPeriod.monthLabel;
+
+  const findWeekItemIndex = (items: Slide2QualityItem[], targetWeekStr: string) => {
+    const numB = (targetWeekStr.match(/\d+/) || [])[0];
+    return items.findIndex(i => {
+      const numA = (i.month.match(/\d+/) || [])[0];
+      return numA && numB ? numA === numB : i.month.toLowerCase() === targetWeekStr.toLowerCase();
+    });
+  };
+
+  // Slider state for Week view - Khởi tạo tự động trỏ ngay đến khung 4 tuần kết thúc ở Tuần hiện tại
   const [weekStartIndex, setWeekStartIndex] = useState<number>(() => {
     if (data.weekly?.pxlr?.items) {
       const totalWeeks = data.weekly.pxlr.items.length;
-      const idx45 = data.weekly.pxlr.items.findIndex(i => i.month.includes('45'));
-      const targetIdx = idx45 >= 0 ? idx45 : totalWeeks - 1;
+      const targetStr = selectedWeek || operationalWeekKey;
+      const idxCur = findWeekItemIndex(data.weekly.pxlr.items, targetStr);
+      const targetIdx = idxCur >= 0 ? idxCur : totalWeeks - 1;
       return Math.max(0, Math.min(Math.max(0, totalWeeks - 4), targetIdx - 3));
     }
     return 0;
@@ -66,12 +91,8 @@ export const Slide2QualityPresentation: React.FC<Slide2QualityPresentationProps>
   useEffect(() => {
     if (activeFrame === 'week' && data.weekly) {
       const totalWeeks = data.weekly.pxlr.items.length;
-      const targetWeekStr = selectedWeek || 'W45';
-      const targetIdx = data.weekly.pxlr.items.findIndex(i => {
-        const numA = (i.month.match(/\d+/) || [])[0];
-        const numB = (targetWeekStr.match(/\d+/) || [])[0];
-        return numA && numB ? numA === numB : i.month.toLowerCase() === targetWeekStr.toLowerCase();
-      });
+      const targetWeekStr = selectedWeek || operationalWeekKey;
+      const targetIdx = findWeekItemIndex(data.weekly.pxlr.items, targetWeekStr);
       if (targetIdx >= 0) {
         const newStart = Math.max(0, Math.min(Math.max(0, totalWeeks - 4), targetIdx - 3));
         setWeekStartIndex(newStart);
@@ -79,7 +100,7 @@ export const Slide2QualityPresentation: React.FC<Slide2QualityPresentationProps>
         setWeekStartIndex(totalWeeks - 4);
       }
     }
-  }, [activeFrame, selectedWeek, data.weekly]);
+  }, [activeFrame, selectedWeek, operationalWeekKey, data.weekly]);
 
   // Initialize slider to show the most recent 7 days
   useEffect(() => {
@@ -100,8 +121,8 @@ export const Slide2QualityPresentation: React.FC<Slide2QualityPresentationProps>
     }
     if (frame === 'week' && data.weekly) {
       const totalWeeks = data.weekly.pxlr.items.length;
-      const idx45 = data.weekly.pxlr.items.findIndex(i => i.month.includes('45'));
-      const targetIdx = idx45 >= 0 ? idx45 : totalWeeks - 1;
+      const idxCur = findWeekItemIndex(data.weekly.pxlr.items, selectedWeek || operationalWeekKey);
+      const targetIdx = idxCur >= 0 ? idxCur : totalWeeks - 1;
       setWeekStartIndex(Math.max(0, Math.min(Math.max(0, totalWeeks - 4), targetIdx - 3)));
     } else if (frame === 'day' && data.daily) {
       const totalDays = data.daily.pxlr.items.length;
@@ -111,10 +132,10 @@ export const Slide2QualityPresentation: React.FC<Slide2QualityPresentationProps>
 
   const handleSelectPeriod = (label: string) => {
     if (activeFrame === 'week') {
-      const num = (label.match(/\d+/) || ['45'])[0];
+      const num = (label.match(/\d+/) || [String(currentPeriod.weekNum)])[0];
       onWeekChange?.(`W${num}`);
     } else if (activeFrame === 'month') {
-      const num = (label.match(/\d+/) || ['11'])[0];
+      const num = (label.match(/\d+/) || [String(currentPeriod.monthNumber)])[0];
       onMonthChange?.(`Tháng ${num}`);
     }
   };
@@ -125,9 +146,11 @@ export const Slide2QualityPresentation: React.FC<Slide2QualityPresentationProps>
       setDayStartIndex(Math.max(0, totalDays - 7));
     } else if (activeFrame === 'week' && data.weekly) {
       const totalWeeks = data.weekly.pxlr.items.length;
-      const idx45 = data.weekly.pxlr.items.findIndex(i => i.month.includes('45'));
-      const targetIdx = idx45 >= 0 ? idx45 : totalWeeks - 1;
+      const idxCur = findWeekItemIndex(data.weekly.pxlr.items, operationalWeekKey);
+      const targetIdx = idxCur >= 0 ? idxCur : totalWeeks - 1;
       setWeekStartIndex(Math.max(0, Math.min(Math.max(0, totalWeeks - 4), targetIdx - 3)));
+      onWeekChange?.(operationalWeekKey);
+      onMonthChange?.(operationalMonthLabel);
     }
   };
 

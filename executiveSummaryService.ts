@@ -10,8 +10,9 @@ import {
 } from './types';
 import { StorageService } from './storage';
 import { synchronizeSlide3Data, isSameWeek, isItemInMonth, extractWeekNumber, MONTH_WEEKS_MAP, HISTORICAL_WEEK_BREAKDOWN } from './defectCostSyncService';
-import { calculateAbsolutePXLR } from './productivityFormulas';
+import { calculateAbsolutePXLR, getWeekNumber } from './productivityFormulas';
 import { calculatePXLRQuality } from './qualityFormulas';
+import { getMonthBaseWeek, getDayNumberFromCol } from './matrixGenerator';
 
 export interface ExecutiveSummaryPeriodResult {
   periodLabel: string;
@@ -22,6 +23,112 @@ export interface ExecutiveSummaryPeriodResult {
   isUrgentAction: boolean;
 }
 
+export interface OperationalPeriodInfo {
+  weekKey: string;
+  weekNum: number;
+  monthLabel: string;
+  monthNumber: number;
+  monthIndex0: number;
+  year: number;
+  day: number;
+  dateStr: string;
+}
+
+/**
+ * Helper to resolve a weekly total column's operational year-week number (e.g. W48)
+ * regardless of whether the matrix header uses 'year', 'year_month', or 'month' label mode.
+ */
+function resolveYearWeekNumFromCol(
+  col: { label?: string; id?: string },
+  weeklyIdx0: number,
+  year: number,
+  monthIndex0: number
+): number {
+  const label = (col.label || '').trim();
+  const baseWeek = getMonthBaseWeek(year, monthIndex0);
+  const wMatch = label.match(/^W(\d+)/i);
+  if (wMatch) {
+    const parsed = parseInt(wMatch[1], 10);
+    // Month-only label formats like "W4", "W4/T11" have small week numbers (<= 6) in later months
+    const isMonthOnlyLabel = /^W[1-6](\/T\d+)?$/i.test(label) || (monthIndex0 >= 2 && parsed <= 6);
+    if (isMonthOnlyLabel) {
+      return baseWeek + weeklyIdx0;
+    }
+    return parsed;
+  }
+  return baseWeek + weeklyIdx0;
+}
+
+/**
+ * Tự động xác định Tuần hiện tại & Tháng hiện tại dựa trên ngày thực tế hôm nay
+ * và cấu hình chia tuần (ma trận / Ngày chốt tuần CUSTOM_WEEK_CUTOFFS).
+ * Ví dụ: Ngày 27/11/2026 -> W48 (Tháng 11); sang tuần sau -> W49 tự động cập nhật.
+ */
+export function getCurrentOperationalPeriod(refDate: Date = new Date()): OperationalPeriodInfo {
+  const safeDate = !refDate || isNaN(refDate.getTime()) ? new Date() : refDate;
+  const year = safeDate.getFullYear();
+  const monthIndex0 = safeDate.getMonth();
+  const monthNumber = monthIndex0 + 1;
+  const day = safeDate.getDate();
+  const dateStr = `${year}-${String(monthNumber).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+  let weekNum = 0;
+
+  // 1. Ưu tiên đọc trực tiếp từ ma trận tháng hiện tại (đã phản ánh cấu hình Chốt Ngày Tuần)
+  try {
+    const matrixRO = StorageService.getMatrixROForMonth(year, monthIndex0);
+    if (Array.isArray(matrixRO) && matrixRO.length > 0) {
+      const weeklyCols = matrixRO.filter(c => c.isWeeklyTotal);
+      const dayIdx = matrixRO.findIndex(
+        c => !c.isWeeklyTotal && !c.isMonthlyTotal && (c.dateStr === dateStr || getDayNumberFromCol(c) === day)
+      );
+      if (dayIdx >= 0) {
+        for (let i = dayIdx + 1; i < matrixRO.length; i++) {
+          if (matrixRO[i].isWeeklyTotal) {
+            const weeklyIdx0 = weeklyCols.indexOf(matrixRO[i]);
+            weekNum = resolveYearWeekNumFromCol(matrixRO[i], weeklyIdx0 >= 0 ? weeklyIdx0 : 0, year, monthIndex0);
+            break;
+          }
+        }
+      }
+    }
+  } catch {}
+
+  // 2. Fallback theo cấu hình ngày chốt tuần CUSTOM_WEEK_CUTOFFS
+  if (weekNum <= 0) {
+    try {
+      const customCutoffs = StorageService.getCustomWeekCutoffs(year, monthIndex0);
+      if (customCutoffs && customCutoffs.length > 0) {
+        const sorted = [...customCutoffs].sort((a, b) => a - b);
+        let assignedIdx = sorted.length;
+        for (let i = 0; i < sorted.length; i++) {
+          if (day <= sorted[i]) {
+            assignedIdx = i;
+            break;
+          }
+        }
+        weekNum = getMonthBaseWeek(year, monthIndex0) + assignedIdx;
+      }
+    } catch {}
+  }
+
+  // 3. Fallback theo lịch tuần chuẩn (getWeekNumber hỗ trợ 2026 & ISO-8601)
+  if (weekNum <= 0) {
+    weekNum = getWeekNumber(safeDate);
+  }
+
+  return {
+    weekKey: `W${weekNum}`,
+    weekNum,
+    monthLabel: `Tháng ${monthNumber}`,
+    monthNumber,
+    monthIndex0,
+    year,
+    day,
+    dateStr,
+  };
+}
+
 export const AVAILABLE_WEEKS = [
   'W22', 'W23', 'W24', 'W25', 'W26',
   'W27', 'W28', 'W29', 'W30',
@@ -29,7 +136,7 @@ export const AVAILABLE_WEEKS = [
   'W36', 'W37', 'W38', 'W39', 'W40',
   'W41', 'W42', 'W43', 'W44',
   'W45', 'W46', 'W47', 'W48',
-  'W49', 'W50', 'W51', 'W52',
+  'W49', 'W50', 'W51', 'W52', 'W53',
 ];
 export const AVAILABLE_MONTHS = ['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'];
 
@@ -38,13 +145,12 @@ export function getWeeksForMonth(monthStr: string): string[] {
   const mNum = parseInt(normalized.replace(/\D/g, ''), 10);
   if (!isNaN(mNum) && mNum >= 1 && mNum <= 12) {
     try {
-      const matrixRO = StorageService.getMatrixROForMonth(2026, mNum - 1);
+      const year = new Date().getFullYear() || 2026;
+      const monthIdx0 = mNum - 1;
+      const matrixRO = StorageService.getMatrixROForMonth(year, monthIdx0);
       const weeklyCols = matrixRO.filter(c => c.isWeeklyTotal && c.label);
       if (weeklyCols.length > 0) {
-        const weeks = weeklyCols.map(c => {
-          const m = c.label.match(/W\d+/i);
-          return m ? m[0].toUpperCase() : c.label.split(' ')[0];
-        });
+        const weeks = weeklyCols.map((c, idx) => `W${resolveYearWeekNumFromCol(c, idx, year, monthIdx0)}`);
         if (weeks.length > 0) return Array.from(new Set(weeks));
       }
     } catch {}
@@ -56,7 +162,7 @@ export function getWeeksForMonth(monthStr: string): string[] {
   if (mNum === 9) return ['W36', 'W37', 'W38', 'W39', 'W40'];
   if (mNum === 10) return ['W41', 'W42', 'W43', 'W44'];
   if (mNum === 11) return ['W45', 'W46', 'W47', 'W48'];
-  if (mNum === 12) return ['W49', 'W50', 'W51', 'W52'];
+  if (mNum === 12) return ['W49', 'W50', 'W51', 'W52', 'W53'];
   return ['W41', 'W42', 'W43', 'W44'];
 }
 
@@ -64,12 +170,12 @@ export function getMonthForWeek(weekStr: string): string {
   const wNum = extractWeekNumber(weekStr);
   if (wNum >= 41 && wNum <= 44) return 'Tháng 10';
   if (wNum >= 45 && wNum <= 48) return 'Tháng 11';
-  if (wNum >= 49 && wNum <= 52) return 'Tháng 12';
+  if (wNum >= 49 && wNum <= 53) return 'Tháng 12';
   if (wNum >= 36 && wNum <= 40) return 'Tháng 9';
   if (wNum >= 31 && wNum <= 35) return 'Tháng 8';
   if (wNum >= 27 && wNum <= 30) return 'Tháng 7';
   if (wNum >= 22 && wNum <= 26) return 'Tháng 6';
-  return 'Tháng 10';
+  return 'Tháng 11';
 }
 
 export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> = {
@@ -584,8 +690,8 @@ export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> =
   'W41': {
     periodLabel: 'W41',
     timeFrame: 'week',
-    actionItemTitle: 'Việc cần làm - Đối sách tuần W41 (Hiện tại)',
-    actionItemContent: 'Duy trì đà tăng trưởng NSLĐ toàn xưởng 122.6% (vượt mục tiêu 120%), bám sát kế hoạch sản xuất tuần đạt 101.5% (9.500/9.360 SP) và giữ vững tỷ lệ lỗi thao tác 3.40% dưới định mức 7.38%. Tuần 41 hiện tại kiểm soát tốt hư hỏng (0 đ - Zero Defect).',
+    actionItemTitle: 'Việc cần làm - Đối sách tuần W41',
+    actionItemContent: 'Duy trì đà tăng trưởng NSLĐ toàn xưởng 122.6% (vượt mục tiêu 120%), bám sát kế hoạch sản xuất tuần đạt 101.5% (9.500/9.360 SP) và giữ vững tỷ lệ lỗi thao tác 3.40% dưới định mức 7.38%. Tuần 41 kiểm soát tốt hư hỏng (0 đ - Zero Defect).',
     isUrgentAction: false,
     units: [
       {
@@ -606,7 +712,7 @@ export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> =
         errorRateQuota: 7.38,
         defectCostActual: 0,
         defectCostTarget: 7000000,
-        actionItem: 'Tuần 41 (Hiện tại): Toàn xưởng tiếp tục duy trì đà tăng trưởng NSLĐ 122.6% (vượt mục tiêu 120%), KHSX đạt 101.5% (9.500/9.360 SP), tỷ lệ lỗi 3.40% (dưới định mức 7.38%), chi phí hư hỏng 0 đ (Zero Defect).',
+        actionItem: 'Tuần 41: Toàn xưởng tiếp tục duy trì đà tăng trưởng NSLĐ 122.6% (vượt mục tiêu 120%), KHSX đạt 101.5% (9.500/9.360 SP), tỷ lệ lỗi 3.40% (dưới định mức 7.38%), chi phí hư hỏng 0 đ (Zero Defect).',
       },
       {
         id: 'exec-ro-w41',
@@ -670,8 +776,8 @@ export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> =
   'W42': {
     periodLabel: 'W42',
     timeFrame: 'week',
-    actionItemTitle: 'Việc cần làm - Đối sách tuần W42 (Hiện tại)',
-    actionItemContent: 'Tuần 42 hiện tại: Toàn xưởng duy trì đà tăng trưởng NSLĐ 120.0% (đạt mục tiêu 120%), bám sát KHSX đạt 101.9% (9.580/9.400 SP) và kiểm soát tỷ lệ lỗi thao tác 3.50% dưới định mức 7.38%. Chi phí hư hỏng hiện tại giữ vững 0 đ (Zero Defect).',
+    actionItemTitle: 'Việc cần làm - Đối sách tuần W42',
+    actionItemContent: 'Tuần 42: Toàn xưởng duy trì đà tăng trưởng NSLĐ 120.0% (đạt mục tiêu 120%), bám sát KHSX đạt 101.9% (9.580/9.400 SP) và kiểm soát tỷ lệ lỗi thao tác 3.50% dưới định mức 7.38%. Chi phí hư hỏng giữ vững 0 đ (Zero Defect).',
     isUrgentAction: false,
     units: [
       {
@@ -692,7 +798,7 @@ export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> =
         errorRateQuota: 7.38,
         defectCostActual: 0,
         defectCostTarget: 7000000,
-        actionItem: 'Tuần 42 (Hiện tại): Toàn xưởng tiếp tục duy trì đà tăng trưởng NSLĐ 120.0% (đạt mục tiêu 120%), KHSX đạt 101.9% (9.580/9.400 SP), tỷ lệ lỗi 3.50% (dưới định mức 7.38%), chi phí hư hỏng 0 đ (Zero Defect).',
+        actionItem: 'Tuần 42: Toàn xưởng tiếp tục duy trì đà tăng trưởng NSLĐ 120.0% (đạt mục tiêu 120%), KHSX đạt 101.9% (9.580/9.400 SP), tỷ lệ lỗi 3.50% (dưới định mức 7.38%), chi phí hư hỏng 0 đ (Zero Defect).',
       },
       {
         id: 'exec-ro-w42',
@@ -928,8 +1034,8 @@ export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> =
   'W45': {
     periodLabel: 'W45',
     timeFrame: 'week',
-    actionItemTitle: 'Việc cần làm - Đối sách tuần W45 (Hiện tại)',
-    actionItemContent: 'Tuần 45 (Hiện tại - Tháng 11): Tuần mới bắt đầu, theo dõi kế hoạch giao và các chỉ tiêu sản xuất, năng suất lao động, đi làm và kiểm soát lỗi.',
+    actionItemTitle: 'Việc cần làm - Đối sách tuần W45',
+    actionItemContent: 'Tuần 45 (Tháng 11): Theo dõi kế hoạch giao và các chỉ tiêu sản xuất, năng suất lao động, đi làm và kiểm soát lỗi.',
     isUrgentAction: false,
     units: [
       {
@@ -950,7 +1056,7 @@ export const BASE_WEEKLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> =
         errorRateQuota: 7.38,
         defectCostActual: 0,
         defectCostTarget: 7000000,
-        actionItem: 'Tuần 45 (Hiện tại): Theo dõi số liệu sản xuất thực tế khi phát sinh nhập liệu.',
+        actionItem: 'Tuần 45: Theo dõi số liệu sản xuất thực tế khi phát sinh nhập liệu.',
       },
       {
         id: 'exec-ro-w45',
@@ -1701,26 +1807,28 @@ export const findWeekColumnInMatrices = (weekStr: string) => {
   let foundRO: ExcelMatrixROColumn | undefined;
   let foundBG: ExcelMatrixBGColumn | undefined;
 
-  const matchCol = (c: any) => {
+  const matchCol = (c: any, weeklyIdx0: number, mIdx: number) => {
     if (!c || !c.isWeeklyTotal) return false;
     const labelUpper = (c.label || '').toUpperCase();
     const idUpper = (c.id || '').toUpperCase();
     const targetUpper = weekStr.toUpperCase();
-    if (labelUpper === targetUpper || labelUpper.startsWith(targetUpper + ' ') || labelUpper.startsWith(targetUpper + ':')) return true;
-    if (idUpper.includes(targetUpper.toLowerCase()) || (wNum > 0 && idUpper.includes(`w${wNum}`))) return true;
-    const num = extractWeekNumber(c.label);
-    if (wNum > 0 && num === wNum) return true;
+    if (labelUpper === targetUpper || labelUpper.startsWith(targetUpper + ' ') || labelUpper.startsWith(targetUpper + ':') || labelUpper.startsWith(targetUpper + '/')) return true;
+    if (idUpper.includes(targetUpper) || (wNum > 0 && idUpper.includes(`W${wNum}`))) return true;
+    const resolvedNum = resolveYearWeekNumFromCol(c, weeklyIdx0, 2026, mIdx);
+    if (wNum > 0 && resolvedNum === wNum) return true;
     return isMatchingWeekKey(c.label, weekStr);
   };
 
   for (const mIdx of monthsToCheck) {
     if (!foundRO) {
       const matRO = StorageService.getMatrixROForMonth(2026, mIdx) || [];
-      foundRO = matRO.find(matchCol);
+      const weeklyRO = matRO.filter(c => c.isWeeklyTotal);
+      foundRO = weeklyRO.find((c, idx) => matchCol(c, idx, mIdx));
     }
     if (!foundBG) {
       const matBG = StorageService.getMatrixBGForMonth(2026, mIdx) || [];
-      foundBG = matBG.find(matchCol);
+      const weeklyBG = matBG.filter(c => c.isWeeklyTotal);
+      foundBG = weeklyBG.find((c, idx) => matchCol(c, idx, mIdx));
     }
     if (foundRO && foundBG) break;
   }

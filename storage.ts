@@ -1199,6 +1199,19 @@ export const StorageService = {
         if (parsed.pxlr?.items) parsed.pxlr.items.forEach(i => i.dmVatTu = 3.69);
         return parsed;
       }
+      if (INITIAL_SLIDE2_QUALITY.dailyRecords && INITIAL_SLIDE2_QUALITY.dailyRecords.length > 0) {
+        const rolledInit = rollupDailyToQualityCharts(
+          INITIAL_SLIDE2_QUALITY.dailyRecords,
+          INITIAL_SLIDE2_QUALITY.monthly,
+          INITIAL_SLIDE2_QUALITY.weekly
+        );
+        return {
+          ...INITIAL_SLIDE2_QUALITY,
+          daily: rolledInit.daily,
+          weekly: rolledInit.weekly,
+          monthly: rolledInit.monthly,
+        };
+      }
       return INITIAL_SLIDE2_QUALITY;
     } catch {
       return INITIAL_SLIDE2_QUALITY;

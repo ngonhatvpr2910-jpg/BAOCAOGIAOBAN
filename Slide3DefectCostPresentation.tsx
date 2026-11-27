@@ -9,6 +9,7 @@ import {
   getWeeksInMonth,
   MONTH_WEEKS_MAP
 } from './defectCostSyncService';
+import { getCurrentOperationalPeriod } from './executiveSummaryService';
 import { 
   BarChart, 
   Bar, 
@@ -86,11 +87,12 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
   const [activeChartTab, setActiveChartTab] = useState<'both' | 'week' | 'month'>(
     data.activeChartTab || 'both'
   );
+  const initialPeriod = useMemo(() => getCurrentOperationalPeriod(), []);
   const [searchTerm, setSearchTerm] = useState('');
   const [highlightOnly, setHighlightOnly] = useState(false);
   const [filterByPeriod, setFilterByPeriod] = useState(true);
-  const [selectedWeekLabel, setSelectedWeekLabel] = useState<string>(propSelectedWeek || '');
-  const [selectedMonthLabel, setSelectedMonthLabel] = useState<string>(propSelectedMonth || 'Tháng 10');
+  const [selectedWeekLabel, setSelectedWeekLabel] = useState<string>(propSelectedWeek || initialPeriod.weekKey);
+  const [selectedMonthLabel, setSelectedMonthLabel] = useState<string>(propSelectedMonth || initialPeriod.monthLabel);
   const [selectionMode, setSelectionMode] = useState<'week' | 'month'>(
     propTimeFrame === 'month' ? 'month' : 'week'
   );
@@ -176,35 +178,39 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
     return idx >= 0 ? idx : Math.max(0, weeklyData.length - 1);
   }, [weeklyData, latestWeekWithData]);
 
-  // Khởi tạo weekStartIndex trỏ ngay đến tuần hiện tại/mới nhất (W45)
+  // Khởi tạo weekStartIndex trỏ ngay đến tuần hiện tại (hoặc propSelectedWeek)
   const [weekStartIndex, setWeekStartIndex] = useState<number>(() => {
     const allCount = (data.weeklyData || []).length || 10;
-    const idx45 = (data.weeklyData || []).findIndex(w => isSameWeek(w.label, 'W45') || isSameWeek(w.label, 'Tuần 45'));
-    const targetIdx = idx45 >= 0 ? idx45 : allCount - 1;
+    const targetW = propSelectedWeek || initialPeriod.weekKey;
+    const idxCur = (data.weeklyData || []).findIndex(w => isSameWeek(w.label, targetW));
+    const targetIdx = idxCur >= 0 ? idxCur : allCount - 1;
     return Math.max(0, Math.min(Math.max(0, allCount - 4), targetIdx - 3));
   });
 
-  // Set default selected week to the latest week with data (e.g. W41)
+  // Set default selected week & month
   useEffect(() => {
-    if (!selectedWeekLabel && latestWeekWithData) {
-      setSelectedWeekLabel(latestWeekWithData);
+    if (!selectedWeekLabel) {
+      setSelectedWeekLabel(initialPeriod.weekKey || latestWeekWithData);
     }
     if (!selectedMonthLabel) {
-      setSelectedMonthLabel('Tháng 10');
+      setSelectedMonthLabel(initialPeriod.monthLabel);
     }
-  }, [latestWeekWithData, monthlyData, selectedWeekLabel, selectedMonthLabel]);
+  }, [latestWeekWithData, monthlyData, selectedWeekLabel, selectedMonthLabel, initialPeriod]);
 
-  // Tự động căn chỉnh thanh trượt để tuần mới nhất (W39) luôn được hiển thị trong khung nhìn
+  // Tự động căn chỉnh thanh trượt theo propSelectedWeek (hoặc tuần hiện tại)
   useEffect(() => {
     if (totalWeeks > 0) {
-      if (latestWeekIndex >= 0) {
-        const targetStart = Math.max(0, Math.min(latestWeekIndex - weeksToShow + 1, maxStartIndex));
+      const targetW = propSelectedWeek || initialPeriod.weekKey;
+      const targetIdx = weeklyData.findIndex(w => isSameWeek(w.label, targetW));
+      const fallbackIdx = targetIdx >= 0 ? targetIdx : latestWeekIndex;
+      if (fallbackIdx >= 0) {
+        const targetStart = Math.max(0, Math.min(fallbackIdx - weeksToShow + 1, maxStartIndex));
         setWeekStartIndex(targetStart);
       } else {
         setWeekStartIndex(maxStartIndex);
       }
     }
-  }, [totalWeeks, latestWeekIndex, maxStartIndex, weeksToShow]);
+  }, [totalWeeks, latestWeekIndex, maxStartIndex, weeksToShow, propSelectedWeek, initialPeriod.weekKey, weeklyData]);
 
   // Nhảy nhanh về tuần mới nhất / hiện tại (W39)
   const jumpToLatest = () => {
@@ -1281,8 +1287,8 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
 
                 {/* Danh sách nút theo chế độ */}
                 {selectionMode === 'week' ? (
-                  ['W36', 'W37', 'W38', 'W39', 'W40', 'W41', 'W42', 'W43', 'W44'].filter(w => availableWeeks.includes(w) || isSameWeek(w, latestWeekWithData) || ['W41', 'W42', 'W43', 'W44'].includes(w)).map(w => {
-                    const isLatest = isSameWeek(w, latestWeekWithData);
+                  Array.from({ length: Math.max(13, initialPeriod.weekNum - 35) }, (_, idx) => `W${36 + idx}`).filter(w => availableWeeks.includes(w) || isSameWeek(w, latestWeekWithData) || isSameWeek(w, initialPeriod.weekKey) || parseInt(w.replace(/\D/g, ''), 10) >= 41).map(w => {
+                    const isLatest = isSameWeek(w, initialPeriod.weekKey) || isSameWeek(w, latestWeekWithData);
                     const isSelected = filterByPeriod && isSameWeek(targetDisplayWeek, w);
                     return (
                       <button
@@ -1298,7 +1304,7 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                             ? 'bg-amber-400 text-slate-950 shadow-xs ring-1 ring-amber-300'
                             : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-600'
                         }`}
-                        title={`Xem linh kiện hư hỏng của ${w}${['W41', 'W42', 'W43', 'W44'].includes(w) ? ' (Tháng 10)' : ' (Tháng 9)'}`}
+                        title={`Xem linh kiện hư hỏng của ${w}${isSameWeek(w, initialPeriod.weekKey) ? ' (Hiện tại)' : ''}`}
                       >
                         <span>{w}</span>
                         {isLatest && (

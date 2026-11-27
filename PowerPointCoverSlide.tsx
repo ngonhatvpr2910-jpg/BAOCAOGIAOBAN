@@ -1,9 +1,9 @@
 import React from 'react';
-import { getWeekNumber } from './productivityFormulas';
+import { getCurrentOperationalPeriod } from './executiveSummaryService';
 
 export const PowerPointCoverSlide: React.FC = () => {
   const now = new Date();
-  const currentWeek = getWeekNumber(now);
+  const currentWeek = getCurrentOperationalPeriod(now).weekNum;
   const currentYear = now.getFullYear();
   const formattedDate = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${currentYear}`;
 

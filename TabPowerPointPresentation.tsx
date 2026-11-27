@@ -27,11 +27,11 @@ import {
   getMonthLabelFromDate
 } from './productivityFormulas';
 import { applyTimeFrameToSlide2Data } from './qualityFormulas';
-import { synchronizeSlide3Data } from './defectCostSyncService';
+import { synchronizeSlide3Data, extractWeekNumber } from './defectCostSyncService';
 import { exportToPowerPoint } from './powerpointService';
 import { GlobalNormsEditorModal } from './GlobalNormsEditorModal';
 import { PowerPointCoverSlide } from './PowerPointCoverSlide';
-import { getWeeksForMonth } from './executiveSummaryService';
+import { getWeeksForMonth, getMonthForWeek, getCurrentOperationalPeriod } from './executiveSummaryService';
 import { 
   Tv, 
   Maximize2, 
@@ -145,48 +145,47 @@ export const TabPowerPointPresentation: React.FC = () => {
   const [syncVersion, setSyncVersion] = useState(0);
   const [summaryView, setSummaryView] = useState<'auto' | 'slide1' | 'slide2' | 'both'>('auto');
 
-  // Shared Period State for PowerPoint Slides (especially Slide 1 Báo Cáo Tổng Thể & Slide 2 Năng Suất)
-  const [selectedWeek, setSelectedWeek] = useState<string>('W45');
-  const [selectedMonth, setSelectedMonth] = useState<string>('Tháng 11');
+  // Shared Period State for PowerPoint Slides (automatically uses real current week & week cutoff config)
+  const currentOperationalPeriod = useMemo(() => getCurrentOperationalPeriod(), [syncVersion]);
+  const [selectedWeek, setSelectedWeek] = useState<string>(() => getCurrentOperationalPeriod().weekKey);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentOperationalPeriod().monthLabel);
   const [presentationTimeFrame, setPresentationTimeFrame] = useState<'day' | 'week' | 'month'>('week');
+  const prevOperationalWeekRef = useRef<string>(selectedWeek);
+
+  // Tự động cập nhật nếu người dùng thay đổi cấu hình ngày chốt tuần
+  useEffect(() => {
+    if (prevOperationalWeekRef.current !== currentOperationalPeriod.weekKey) {
+      if (selectedWeek === prevOperationalWeekRef.current) {
+        setSelectedWeek(currentOperationalPeriod.weekKey);
+        setSelectedMonth(currentOperationalPeriod.monthLabel);
+      }
+      prevOperationalWeekRef.current = currentOperationalPeriod.weekKey;
+    }
+  }, [currentOperationalPeriod, selectedWeek]);
   
   // Tự động suy luận tháng tương ứng từ tuần đã chọn và cập nhật toàn bộ các slide
   const handleWeekChangeSlide = (w: string) => {
     setSelectedWeek(w);
-    const wNum = parseInt(w.replace(/\D/g, ''), 10);
-    let m = 'Tháng 10';
-    if (wNum >= 41 && wNum <= 44) m = 'Tháng 10';
-    else if (wNum >= 45 && wNum <= 48) m = 'Tháng 11';
-    else if (wNum >= 49 && wNum <= 52) m = 'Tháng 12';
-    else if (wNum >= 36 && wNum <= 40) m = 'Tháng 9';
-    else if (wNum >= 31 && wNum <= 35) m = 'Tháng 8';
-    else if (wNum >= 27 && wNum <= 30) m = 'Tháng 7';
-    else if (wNum >= 22 && wNum <= 26) m = 'Tháng 6';
-    setSelectedMonth(m);
+    setSelectedMonth(getMonthForWeek(w));
   };
 
   // Tự động chọn tuần tiêu biểu của tháng tương ứng và cập nhật toàn bộ các slide
   const handleMonthChangeSlide = (m: string) => {
     setSelectedMonth(m);
-    const mNum = parseInt(m.replace(/\D/g, ''), 10);
-    const currWNum = parseInt(selectedWeek.replace(/\D/g, ''), 10);
-    const isWeekInThisMonth = (
-      (mNum === 10 && currWNum >= 41 && currWNum <= 44) ||
-      (mNum === 11 && currWNum >= 45 && currWNum <= 48) ||
-      (mNum === 12 && currWNum >= 49 && currWNum <= 52) ||
-      (mNum === 9 && currWNum >= 36 && currWNum <= 40) ||
-      (mNum === 8 && currWNum >= 31 && currWNum <= 35) ||
-      (mNum === 7 && currWNum >= 27 && currWNum <= 30) ||
-      (mNum === 6 && currWNum >= 22 && currWNum <= 26)
-    );
+    const currWNum = extractWeekNumber(selectedWeek);
+    const monthWeeks = getWeeksForMonth(m);
+    const isWeekInThisMonth = monthWeeks.some(w => extractWeekNumber(w) === currWNum);
     // CHỈ gán tuần đại diện nếu tuần hiện tại không thuộc tháng đang được chọn
     if (!isWeekInThisMonth) {
-      const monthWeeks = getWeeksForMonth(m);
-      let w = monthWeeks[monthWeeks.length > 2 ? 2 : monthWeeks.length - 1] || 'W43';
-      if (mNum === 11) w = monthWeeks[0] || 'W45';
-      else if (mNum === 12) w = monthWeeks[0] || 'W49';
-      else if (mNum === 9) w = monthWeeks[2] || 'W38';
-      setSelectedWeek(w);
+      if (monthWeeks.includes(currentOperationalPeriod.weekKey)) {
+        setSelectedWeek(currentOperationalPeriod.weekKey);
+      } else {
+        const mNum = parseInt(m.replace(/\D/g, ''), 10);
+        let w = monthWeeks[monthWeeks.length > 2 ? 2 : monthWeeks.length - 1] || currentOperationalPeriod.weekKey;
+        if (mNum === 11 || mNum === 12) w = monthWeeks[0] || currentOperationalPeriod.weekKey;
+        else if (mNum === 9) w = monthWeeks[2] || 'W38';
+        setSelectedWeek(w);
+      }
     }
   };
   
@@ -1218,7 +1217,7 @@ export const TabPowerPointPresentation: React.FC = () => {
             data={slideData} 
             isFullscreen={false} 
             onOpenEditor={() => setIsEditorOpen(true)}
-            selectedWeekNum={parseInt(selectedWeek.replace(/\D/g, ''), 10) || 41}
+            selectedWeekNum={parseInt(selectedWeek.replace(/\D/g, ''), 10) || currentOperationalPeriod.weekNum}
             onSelectWeekNum={(wNum) => {
               handleWeekChangeSlide(`W${wNum}`);
               setPresentationTimeFrame('week');
@@ -1721,7 +1720,7 @@ export const TabPowerPointPresentation: React.FC = () => {
               data={slideData} 
               isFullscreen={true} 
               onOpenEditor={() => setIsEditorOpen(true)}
-              selectedWeekNum={parseInt(selectedWeek.replace(/\D/g, ''), 10) || 41}
+              selectedWeekNum={parseInt(selectedWeek.replace(/\D/g, ''), 10) || currentOperationalPeriod.weekNum}
               onSelectWeekNum={(wNum) => {
                 handleWeekChangeSlide(`W${wNum}`);
                 setPresentationTimeFrame('week');

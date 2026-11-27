@@ -13,7 +13,7 @@ import {
   Sparkles,
   ChevronDown
 } from 'lucide-react';
-import { getWeekNumber } from './productivityFormulas';
+import { getCurrentOperationalPeriod } from './executiveSummaryService';
 
 interface Slide1ProductivityPresentationProps {
   data: Slide1NSLDData;
@@ -40,12 +40,23 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
   timeFrame: propTimeFrame,
   onTimeFrameChange,
 }) => {
-  // Operational current week of the manufacturing plant is Tuần 45 (W45 - Tháng 11/2026)
-  const OPERATIONAL_CURRENT_WEEK = 45;
+  const [cutoffVersion, setCutoffVersion] = useState(0);
+  useEffect(() => {
+    const onUpdated = () => setCutoffVersion(v => v + 1);
+    window.addEventListener('production-data-updated', onUpdated);
+    window.addEventListener('storage', onUpdated);
+    return () => {
+      window.removeEventListener('production-data-updated', onUpdated);
+      window.removeEventListener('storage', onUpdated);
+    };
+  }, []);
 
-  // Selected week for highlighting and focus (defaults to Tuần 45)
+  // Tuần hiện tại tự động cập nhật theo ngày thực tế & cấu hình ngày chốt tuần
+  const operationalCurrentWeek = useMemo(() => getCurrentOperationalPeriod().weekNum, [cutoffVersion]);
+
+  // Selected week for highlighting and focus (defaults to Tuần hiện tại)
   const [internalSelectedWeekNum, setInternalSelectedWeekNum] = useState<number>(
-    propSelectedWeekNum || OPERATIONAL_CURRENT_WEEK
+    propSelectedWeekNum || operationalCurrentWeek
   );
 
   const selectedWeekNum = propSelectedWeekNum !== undefined ? propSelectedWeekNum : internalSelectedWeekNum;
@@ -56,31 +67,30 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
   const maxStartIndex = Math.max(0, totalWeeks - weeksToShow);
 
   const [weekStartIndex, setWeekStartIndex] = useState<number>(() => {
-    const idx45 = data.pxlr.weekly.findIndex(w => w.label.includes('45'));
-    const targetIdx = idx45 >= 0 ? idx45 : totalWeeks - 1;
+    const idxCur = data.pxlr.weekly.findIndex(w => {
+      const m = w.label.match(/\d+/);
+      return m && parseInt(m[0], 10) === operationalCurrentWeek;
+    });
+    const targetIdx = idxCur >= 0 ? idxCur : totalWeeks - 1;
     return Math.max(0, Math.min(maxStartIndex, targetIdx - 3));
   });
 
-  // Detect current ISO week (fall back to 45 if outside the active factory season [32..52])
-  const currentWeekNum = useMemo(() => {
-    const detected = getWeekNumber(new Date());
-    if (detected < 32 || detected > 52) {
-      return OPERATIONAL_CURRENT_WEEK;
-    }
-    return detected;
-  }, []);
+  const currentWeekNum = operationalCurrentWeek;
 
-  // Find index of the active week or nearest (prioritizes selectedWeekNum, then currentWeekNum, then W45)
+  // Find index of the active week or nearest (prioritizes selectedWeekNum, then operationalCurrentWeek)
   const currentWeekIndex = useMemo(() => {
-    const target = selectedWeekNum || currentWeekNum || OPERATIONAL_CURRENT_WEEK;
+    const target = selectedWeekNum || currentWeekNum;
     const idx = data.pxlr.weekly.findIndex(w => {
       const match = w.label.match(/\d+/);
       return match && parseInt(match[0], 10) === target;
     });
     if (idx >= 0) return idx;
-    const idx45 = data.pxlr.weekly.findIndex(w => w.label.includes('45'));
-    return idx45 >= 0 ? idx45 : 0;
-  }, [data.pxlr.weekly, selectedWeekNum, currentWeekNum]);
+    const idxCur = data.pxlr.weekly.findIndex(w => {
+      const match = w.label.match(/\d+/);
+      return match && parseInt(match[0], 10) === operationalCurrentWeek;
+    });
+    return idxCur >= 0 ? idxCur : Math.max(0, totalWeeks - 1);
+  }, [data.pxlr.weekly, selectedWeekNum, currentWeekNum, operationalCurrentWeek, totalWeeks]);
 
   // Synchronize internal state when propSelectedWeekNum changes
   useEffect(() => {
@@ -97,7 +107,7 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
     }
   }, [propSelectedWeekNum, data.pxlr.weekly, maxStartIndex, weeksToShow]);
 
-  // Initialize slider to position Tuần 41 prominently in view
+  // Initialize slider to position active week prominently in view
   useEffect(() => {
     if (totalWeeks > weeksToShow) {
       const target = Math.max(0, Math.min(maxStartIndex, currentWeekIndex - weeksToShow + 1));
@@ -127,9 +137,9 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
     }
   };
 
-  // Jump to current week (W41)
+  // Jump to current operational week
   const jumpToCurrentWeek = () => {
-    jumpToWeekNum(OPERATIONAL_CURRENT_WEEK);
+    jumpToWeekNum(operationalCurrentWeek);
   };
 
   // Add next week
@@ -233,27 +243,27 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
                 Chuyển nhanh:
               </span>
 
-              {/* Prominent dedicated Tuần 45 (Hiện Tại) button */}
+              {/* Prominent dedicated Current Week (Hiện Tại) button */}
               <button
                 type="button"
-                onClick={() => jumpToWeekNum(45)}
+                onClick={jumpToCurrentWeek}
                 className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shadow-xs ${
-                  selectedWeekNum === 45
+                  selectedWeekNum === operationalCurrentWeek
                     ? 'bg-emerald-600 text-white ring-2 ring-emerald-300'
                     : 'bg-emerald-50 border border-emerald-400 text-emerald-800 hover:bg-emerald-100'
                 }`}
-                title="Xem ngay Tuần 45 (Tuần hiện tại)"
+                title={`Xem ngay Tuần ${operationalCurrentWeek} (Tuần hiện tại)`}
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
-                <span>Tuần 45 (Hiện Tại)</span>
+                <span>Tuần {operationalCurrentWeek} (Hiện Tại)</span>
               </button>
 
-              {/* Direct week pills for individual weeks W36..W45 */}
+              {/* Direct week pills for recent 10 weeks ending at current week */}
               <div className="flex items-center gap-0.5 bg-white border border-slate-300 rounded-lg p-0.5">
                 <span className="text-[10px] font-bold text-slate-400 px-1 hidden xl:inline">Tuần:</span>
-                {[36, 37, 38, 39, 40, 41, 42, 43, 44, 45].map(wNum => {
+                {Array.from({ length: 10 }, (_, idx) => Math.max(36, operationalCurrentWeek - 9) + idx).map(wNum => {
                   const isSelected = selectedWeekNum === wNum;
-                  const isCurrent = wNum === 45;
+                  const isCurrent = wNum === operationalCurrentWeek;
                   return (
                     <button
                       key={`w-pill-${wNum}`}
@@ -315,15 +325,15 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
                 onClick={() => {
                   onSelectMonth?.('Tháng 11');
                   onTimeFrameChange?.('month');
-                  jumpToWeekNum(44);
+                  jumpToWeekNum(operationalCurrentWeek >= 45 && operationalCurrentWeek <= 48 ? operationalCurrentWeek : 45);
                 }}
                 className={`px-2 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  (propTimeFrame === 'month' && propSelectedMonth === 'Tháng 11') || (propTimeFrame !== 'month' && selectedWeekNum >= 44 && selectedWeekNum <= 48)
+                  (propTimeFrame === 'month' && propSelectedMonth === 'Tháng 11') || (propTimeFrame !== 'month' && selectedWeekNum >= 45 && selectedWeekNum <= 48)
                     ? 'bg-teal-700 text-white shadow-2xs font-black'
                     : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                Tháng 11 (W44-48)
+                Tháng 11 (W45-48)
               </button>
 
               <button
@@ -331,15 +341,15 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
                 onClick={() => {
                   onSelectMonth?.('Tháng 12');
                   onTimeFrameChange?.('month');
-                  jumpToWeekNum(48);
+                  jumpToWeekNum(operationalCurrentWeek >= 49 ? operationalCurrentWeek : 49);
                 }}
                 className={`px-2 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  (propTimeFrame === 'month' && propSelectedMonth === 'Tháng 12') || (propTimeFrame !== 'month' && selectedWeekNum >= 48)
+                  (propTimeFrame === 'month' && propSelectedMonth === 'Tháng 12') || (propTimeFrame !== 'month' && selectedWeekNum >= 49)
                     ? 'bg-teal-700 text-white shadow-2xs font-black'
                     : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                Tháng 12 (W48-52)
+                Tháng 12 (W49-53)
               </button>
 
               {/* Number of weeks selector (3, 4, 5, 6) */}
@@ -413,9 +423,12 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
                     <span className="text-[11px] font-black text-white uppercase tracking-wider">
                       ĐANG XEM {startWeekLabel} ➜ {endWeekLabel}
                     </span>
-                    {data.pxlr.weekly.slice(weekStartIndex, weekStartIndex + weeksToShow).some(w => w.label.includes('45')) && (
+                    {data.pxlr.weekly.slice(weekStartIndex, weekStartIndex + weeksToShow).some(w => {
+                      const m = w.label.match(/\d+/);
+                      return m && parseInt(m[0], 10) === operationalCurrentWeek;
+                    }) && (
                       <span className="ml-1 px-1.5 py-0.2 bg-emerald-300 text-emerald-950 text-[10px] font-black rounded-full shadow-2xs">
-                        Có Tuần 45 (Hiện tại)
+                        Có Tuần {operationalCurrentWeek} (Hiện tại)
                       </span>
                     )}
                   </div>
@@ -447,9 +460,11 @@ export const Slide1ProductivityPresentation: React.FC<Slide1ProductivityPresenta
                 >
                   {data.pxlr.weekly.map((w, idx) => {
                     if (idx > maxStartIndex) return null;
+                    const wMatch = w.label.match(/\d+/);
+                    const isCur = wMatch && parseInt(wMatch[0], 10) === operationalCurrentWeek;
                     return (
                       <option key={w.id} value={idx}>
-                        {w.label} {w.label.includes('45') ? '(Hiện tại)' : ''}
+                        {w.label} {isCur ? '(Hiện tại)' : ''}
                       </option>
                     );
                   })}

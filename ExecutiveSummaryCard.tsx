@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useProduction } from './ProductionContext';
 import { StorageService } from './storage';
 import { 
@@ -7,6 +7,7 @@ import {
   AVAILABLE_MONTHS,
   getWeeksForMonth,
   getMonthForWeek,
+  getCurrentOperationalPeriod,
 } from './executiveSummaryService';
 import { GlobalNormsEditorModal } from './GlobalNormsEditorModal';
 import { 
@@ -95,6 +96,10 @@ export const ExecutiveSummaryCard: React.FC<ExecutiveSummaryCardProps> = ({
     return slide1NSLDData || StorageService.getSlide1NSLD();
   }, [dataVersion, slide1NSLDData, localVersion]);
 
+  const currentPeriod = useMemo(() => getCurrentOperationalPeriod(), [localVersion, dataVersion]);
+  const CURRENT_OPERATIONAL_WEEK = currentPeriod.weekKey;
+  const CURRENT_OPERATIONAL_MONTH = currentPeriod.monthLabel;
+
   const dynamicAvailableWeeks = useMemo(() => {
     const fromData = new Set<string>();
     if (slide1Data) {
@@ -104,12 +109,13 @@ export const ExecutiveSummaryCard: React.FC<ExecutiveSummaryCardProps> = ({
       });
     }
     AVAILABLE_WEEKS.forEach(w => fromData.add(w));
+    if (CURRENT_OPERATIONAL_WEEK) fromData.add(CURRENT_OPERATIONAL_WEEK);
     return Array.from(fromData).sort((a, b) => {
       const nA = parseInt(a.replace(/\D/g, ''), 10);
       const nB = parseInt(b.replace(/\D/g, ''), 10);
       return nA - nB;
     });
-  }, [slide1Data]);
+  }, [slide1Data, CURRENT_OPERATIONAL_WEEK]);
 
   const dynamicAvailableMonths = useMemo(() => {
     const fromData = new Set<string>();
@@ -117,18 +123,29 @@ export const ExecutiveSummaryCard: React.FC<ExecutiveSummaryCardProps> = ({
       slide1Data.pxlr.monthly.forEach(i => fromData.add(i.label));
     }
     AVAILABLE_MONTHS.forEach(m => fromData.add(m));
+    if (CURRENT_OPERATIONAL_MONTH) fromData.add(CURRENT_OPERATIONAL_MONTH);
     return Array.from(fromData).sort((a, b) => {
       const nA = parseInt(a.replace(/\D/g, ''), 10);
       const nB = parseInt(b.replace(/\D/g, ''), 10);
       return nA - nB;
     });
-  }, [slide1Data]);
+  }, [slide1Data, CURRENT_OPERATIONAL_MONTH]);
 
-  // Tuần 45 (W45) thuộc Tháng 11 là Tuần hiện tại của hệ thống điều hành sản xuất
-  const CURRENT_OPERATIONAL_WEEK = 'W45';
-  const CURRENT_OPERATIONAL_MONTH = 'Tháng 11';
-  const [internalSelectedWeek, setInternalSelectedWeek] = useState<string>(CURRENT_OPERATIONAL_WEEK);
-  const [internalSelectedMonth, setInternalSelectedMonth] = useState<string>(CURRENT_OPERATIONAL_MONTH);
+  // Tự động lấy Tuần hiện tại & Tháng hiện tại theo ngày thực tế và cấu hình chốt tuần
+  const [internalSelectedWeek, setInternalSelectedWeek] = useState<string>(() => getCurrentOperationalPeriod().weekKey);
+  const [internalSelectedMonth, setInternalSelectedMonth] = useState<string>(() => getCurrentOperationalPeriod().monthLabel);
+  const prevOperationalWeekRef = useRef<string>(CURRENT_OPERATIONAL_WEEK);
+
+  // Nếu cấu hình tuần (Chốt Ngày Tuần) thay đổi và đang xem tuần hiện tại cũ, tự động cập nhật sang tuần hiện tại mới
+  useEffect(() => {
+    if (prevOperationalWeekRef.current !== CURRENT_OPERATIONAL_WEEK) {
+      if (!propSelectedWeek && internalSelectedWeek === prevOperationalWeekRef.current) {
+        setInternalSelectedWeek(CURRENT_OPERATIONAL_WEEK);
+        setInternalSelectedMonth(CURRENT_OPERATIONAL_MONTH);
+      }
+      prevOperationalWeekRef.current = CURRENT_OPERATIONAL_WEEK;
+    }
+  }, [CURRENT_OPERATIONAL_WEEK, CURRENT_OPERATIONAL_MONTH, propSelectedWeek, internalSelectedWeek]);
 
   // Luôn đồng bộ internal state với props khi được điều khiển từ bên ngoài (PowerPoint slides hoặc tab khác)
   useEffect(() => {
@@ -183,7 +200,9 @@ export const ExecutiveSummaryCard: React.FC<ExecutiveSummaryCardProps> = ({
     } else if (tf === 'week') {
       const weeksInMonth = getWeeksForMonth(selectedMonth);
       if (!weeksInMonth.includes(selectedWeek)) {
-        const repWeek = weeksInMonth[0] || 'W42';
+        const repWeek = weeksInMonth.includes(CURRENT_OPERATIONAL_WEEK)
+          ? CURRENT_OPERATIONAL_WEEK
+          : (weeksInMonth[0] || CURRENT_OPERATIONAL_WEEK);
         setInternalSelectedWeek(repWeek);
         onWeekChange?.(repWeek);
       }
@@ -316,7 +335,7 @@ export const ExecutiveSummaryCard: React.FC<ExecutiveSummaryCardProps> = ({
             </button>
           </div>
 
-          {/* Quick jump to Current W45 or Current Month */}
+          {/* Quick jump to Current Operational Week or Month */}
           {timeFrame === 'week' && selectedWeek !== CURRENT_OPERATIONAL_WEEK && (
             <button
               onClick={() => handleSelectWeek(CURRENT_OPERATIONAL_WEEK)}

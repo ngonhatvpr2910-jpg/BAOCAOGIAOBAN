@@ -302,6 +302,37 @@ export function rollupDailyToQualityCharts(
     }
   });
 
+  // Đảm bảo luôn có các tuần từ Tuần 45 đến tuần hiện tại thực tế (VD: W48, sang tuần sau W49...)
+  try {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m0 = now.getMonth();
+    const d = now.getDate();
+    const dateIso = `${y}-${String(m0 + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const syncedNow = autoSyncDailyRecordWeeks([
+      {
+        id: 'tmp-now',
+        date: dateIso,
+        dayLabel: `${String(d).padStart(2, '0')}/${String(m0 + 1).padStart(2, '0')}`,
+        week: '',
+        month: `T${m0 + 1}`,
+        ro: { dmVatTu: 2.4, vatTu: 0, totalLoi4M: 0, sanLuong: 0 },
+        bg: { dmVatTu: 4.03, vatTu: 0, totalLoi4M: 0, sanLuong: 0 },
+        pxlr: { dmVatTu: 3.69, vatTu: 0, totalLoi4M: 0 },
+      },
+    ]);
+    const curWMatch = (syncedNow[0]?.week || '').match(/\d+/);
+    const currentWNum = curWMatch ? parseInt(curWMatch[0], 10) : 48;
+    const minEndWeek = Math.max(48, currentWNum);
+    for (let w = 45; w <= minEndWeek; w++) {
+      allWeekSet.add(`Tuần ${w}`);
+    }
+  } catch {
+    for (let w = 45; w <= 48; w++) {
+      allWeekSet.add(`Tuần ${w}`);
+    }
+  }
+
   const getWeekOrder = (l: string) => {
     const m = (l || '').match(/\d+/);
     return m ? parseInt(m[0], 10) : 0;
