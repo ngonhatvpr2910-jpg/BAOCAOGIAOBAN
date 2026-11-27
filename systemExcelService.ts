@@ -228,6 +228,10 @@ export async function importSystemExcel(file: File): Promise<{ success: boolean;
             if (jsonData) {
               const key = `pxlr_matrix_${type}_v1_${year}_${month}`;
               localStorage.setItem(key, jsonData);
+              if (type === 'ro') {
+                localStorage.setItem(`${key}_migrated_v2`, '1');
+                localStorage.setItem(`${key}_w44_seeded_v1`, '1');
+              }
             }
           });
         }

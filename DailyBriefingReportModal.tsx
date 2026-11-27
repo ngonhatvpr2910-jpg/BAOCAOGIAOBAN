@@ -318,9 +318,14 @@ export const DailyBriefingReportModal: React.FC<DailyBriefingReportModalProps> =
                       <div className="text-[9px] font-normal text-blue-700">= (SL Bếp Ga + RMA) / KHSX Ngày</div>
                     </td>
                     <td className="border border-slate-300 p-1.5 text-center text-emerald-800">
-                      {dcbg.khsxNgay && dcbg.khsxNgay > 0 
-                        ? (((dcbg.sanLuongBepGa + (dcbg.sanLuongRma || 0)) / dcbg.khsxNgay) * 100).toFixed(1) 
-                        : (dcbg.tiLeHoanThanhKhsx || 0).toFixed(1)}%
+                      <div>
+                        {dcbg.khsxNgay && dcbg.khsxNgay > 0 
+                          ? (((dcbg.sanLuongBepGa + (dcbg.sanLuongRma || 0)) / dcbg.khsxNgay) * 100).toFixed(1) 
+                          : (dcbg.tiLeHoanThanhKhsx || 0).toFixed(1)}%
+                      </div>
+                      <div className="text-[9px] font-normal text-slate-600">
+                        KHSX: BG {dcbg.khsxBepGa ?? dcbg.khsxNgay ?? 0} + RMA {dcbg.khsxRma || 0}
+                      </div>
                     </td>
                     <td className="border border-slate-300 p-1.5 text-center text-blue-700">
                       {dcro.khsxNgay && dcro.khsxNgay > 0 

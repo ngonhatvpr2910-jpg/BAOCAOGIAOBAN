@@ -82,7 +82,9 @@ export const TabOverviewPXLR: React.FC<TabOverviewProps> = ({
     const bgTotalSl = Number(colBG?.tongSanLuongQuyDoi) || (bgSlGa + bgSlRma);
     const bgDm = Number(colBG?.dinhMucSlTheoNs) || 0;
     const bgNsld = Number(colBG?.nsldTheoNgay) || 0;
-    const bgKhsx = Number(colBG?.khsxNgay) || 0;
+    const bgKhsxBepGa = colBG?.khsxBepGa !== undefined ? (Number(colBG.khsxBepGa) || 0) : (Number(colBG?.khsxNgay) || 0);
+    const bgKhsxRma = Number(colBG?.khsxRma) || 0;
+    const bgKhsx = Number(colBG?.khsxNgay) || (bgKhsxBepGa + bgKhsxRma);
     const bgTiLeKh = Number(colBG?.tiLeHoanThanhKhsx) || (bgKhsx > 0 ? Number(((bgTotalSl / bgKhsx) * 100).toFixed(1)) : 0);
     const bgNsLine = Number(colBG?.tongNhanSuLine) || 0;
     const bgNsNghi = Number(colBG?.nhanSuNghi) || 0;
@@ -138,6 +140,8 @@ export const TabOverviewPXLR: React.FC<TabOverviewProps> = ({
         tongSanLuongQuyDoi: bgTotalSl,
         dinhMucSlTheoNs: bgDm,
         nsldTheoNgay: bgNsld,
+        khsxBepGa: bgKhsxBepGa,
+        khsxRma: bgKhsxRma,
         khsxNgay: bgKhsx,
         tiLeHoanThanhKhsx: bgTiLeKh,
         tongNhanSuLine: bgNsLine,
@@ -530,7 +534,7 @@ export const TabOverviewPXLR: React.FC<TabOverviewProps> = ({
                       : (dcbg.tiLeHoanThanhKhsx || 0).toFixed(1)}%
                   </div>
                   <div className="text-[10px] text-emerald-800 font-semibold font-mono tracking-tight">
-                    KHSX: {dcbg.khsxNgay ? dcbg.khsxNgay.toLocaleString('vi-VN') : 0} sp (Thực hiện: {dcbg.sanLuongBepGa.toLocaleString('vi-VN')} sp{dcbg.sanLuongRma ? ` + RMA: ${dcbg.sanLuongRma.toLocaleString('vi-VN')} sp` : ''})
+                    KHSX: {dcbg.khsxNgay ? dcbg.khsxNgay.toLocaleString('vi-VN') : 0} sp (BG: {(dcbg.khsxBepGa ?? dcbg.khsxNgay ?? 0).toLocaleString('vi-VN')} + RMA: {(dcbg.khsxRma || 0).toLocaleString('vi-VN')}) • Thực hiện: {dcbg.sanLuongBepGa.toLocaleString('vi-VN')} sp{dcbg.sanLuongRma ? ` + RMA: ${dcbg.sanLuongRma.toLocaleString('vi-VN')} sp` : ''}
                   </div>
                 </td>
                 <td className="py-2.5 px-4">

@@ -84,6 +84,7 @@ export const DCROExcelDashboard: React.FC = () => {
 
   const [showMatrixEditor, setShowMatrixEditor] = useState<boolean>(true);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [importing, setImporting] = useState(false);
   const tableContainerRef = React.useRef<HTMLDivElement>(null);
 
@@ -125,11 +126,18 @@ export const DCROExcelDashboard: React.FC = () => {
     refreshData();
 
     const handleUpdate = (e: any) => {
+      const detail = e?.detail;
+      if (detail?.year !== undefined && detail?.monthIndex0 !== undefined) {
+        if (detail.year !== selectedYear || detail.monthIndex0 !== selectedMonthIndex0) {
+          return;
+        }
+      }
       if (
-        !e.detail?.type || 
-        e.detail?.type === 'matrix-ro' || 
-        e.detail?.type === 'week-cutoffs' ||
-        (e.detail?.year === selectedYear && e.detail?.monthIndex0 === selectedMonthIndex0)
+        !detail?.type || 
+        detail?.type === 'matrix-ro' || 
+        detail?.type === 'week-cutoffs' ||
+        detail?.type === 'full-backup-imported' ||
+        detail?.type === 'system-excel-imported'
       ) {
         refreshData();
       }
@@ -183,11 +191,6 @@ export const DCROExcelDashboard: React.FC = () => {
     // Tự động lưu tức thời vào StorageService để đồng bộ số liệu sang Slide 1 & PXLR
     StorageService.saveMatrixROForMonth(selectedYear, selectedMonthIndex0, recalculated);
     updateMatrixROForMonth(selectedYear, selectedMonthIndex0, recalculated);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('production-data-updated', {
-        detail: { type: 'matrix-ro', year: selectedYear, monthIndex0: selectedMonthIndex0 }
-      }));
-    }
   };
 
   const handleCellPaste = (startColId: string, startMetricKey: string, e: React.ClipboardEvent) => {
@@ -274,14 +277,16 @@ export const DCROExcelDashboard: React.FC = () => {
   };
 
   const handleResetCurrentMonth = () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      setTimeout(() => setConfirmReset(false), 4000);
+      return;
+    }
+    setConfirmReset(false);
     const fresh = generateMonthROMatrix(selectedYear, selectedMonthIndex0);
     setLocalMatrix(fresh);
     StorageService.saveMatrixROForMonth(selectedYear, selectedMonthIndex0, fresh);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('production-data-updated', {
-        detail: { type: 'matrix-ro', year: selectedYear, monthIndex0: selectedMonthIndex0 }
-      }));
-    }
+    updateMatrixROForMonth(selectedYear, selectedMonthIndex0, fresh);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
   };
@@ -646,9 +651,15 @@ export const DCROExcelDashboard: React.FC = () => {
               </button>
               <button
                 onClick={handleResetCurrentMonth}
-                className="px-3 py-1.5 rounded-lg bg-purple-900 hover:bg-purple-800 text-purple-200 text-xs font-medium flex items-center gap-1 transition cursor-pointer"
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition cursor-pointer ${
+                  confirmReset
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white font-bold shadow-sm'
+                    : 'bg-purple-900 hover:bg-purple-800 text-purple-200'
+                }`}
+                title="Bấm 2 lần để xác nhận khôi phục gốc tháng hiện tại"
               >
-                <RotateCcw className="w-3.5 h-3.5" /> Khôi phục gốc T{selectedMonthIndex0 + 1}
+                <RotateCcw className="w-3.5 h-3.5" />
+                {confirmReset ? `Xác nhận khôi phục T${selectedMonthIndex0 + 1}?` : `Khôi phục gốc T${selectedMonthIndex0 + 1}`}
               </button>
               <button
                 onClick={handleSaveMatrix}

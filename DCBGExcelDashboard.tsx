@@ -202,8 +202,27 @@ export const DCBGExcelDashboard: React.FC = () => {
           const nghi = Number(updated.nhanSuNghi) || 0;
           updated.tiLeDiLam = tongNS > 0 ? Number((((tongNS - nghi) / tongNS) * 100).toFixed(1)) : 100;
         }
-        // If editing sanLuongBepGa, sanLuongRma, or khsxNgay, auto update Tỉ Lệ Hoàn Thành KHSX: = (SL Bếp Ga + SL RMA) / KHSX Ngày
-        if (field === 'sanLuongBepGa' || field === 'sanLuongRma' || field === 'khsxNgay') {
+        // If editing KHSX Ngày BG or RMA, update split fields and total KHSX Ngày
+        if (field === 'khsxBepGa' || field === 'khsxRma') {
+          const khGa = field === 'khsxBepGa'
+            ? numVal
+            : (updated.khsxBepGa !== undefined ? (Number(updated.khsxBepGa) || 0) : (Number(updated.khsxNgay) || 0));
+          const khRma = field === 'khsxRma' ? numVal : (Number(updated.khsxRma) || 0);
+          updated.khsxBepGa = khGa;
+          updated.khsxRma = khRma;
+          updated.khsxNgay = khGa + khRma;
+        } else if (field === 'khsxNgay') {
+          updated.khsxBepGa = numVal;
+          updated.khsxRma = 0;
+        }
+        // If editing sanLuongBepGa, sanLuongRma, or KHSX fields, auto update Tỉ Lệ Hoàn Thành KHSX: = (SL Bếp Ga + SL RMA) / KHSX Ngày
+        if (
+          field === 'sanLuongBepGa' ||
+          field === 'sanLuongRma' ||
+          field === 'khsxNgay' ||
+          field === 'khsxBepGa' ||
+          field === 'khsxRma'
+        ) {
           const khsx = Number(updated.khsxNgay) || 0;
           const totalSL = (Number(updated.sanLuongBepGa) || 0) + (Number(updated.sanLuongRma) || 0);
           updated.tiLeHoanThanhKhsx = khsx > 0 ? Number(((totalSL / khsx) * 100).toFixed(1)) : 0;
@@ -249,7 +268,8 @@ export const DCBGExcelDashboard: React.FC = () => {
       'congRma',
       'sanLuongBepGa',
       'sanLuongRma',
-      'khsxNgay',
+      'khsxBepGa',
+      'khsxRma',
       'tongNhanSuLine',
       'nhanSuNghi'
     ];
@@ -274,8 +294,16 @@ export const DCBGExcelDashboard: React.FC = () => {
         if (!isNaN(num)) {
           const mIdx = updated.findIndex(c => c.id === targetCol.id);
           if (mIdx !== -1) {
+            const curCol = updated[mIdx];
+            const extra: Partial<ExcelMatrixBGColumn> = {};
+            if (targetMetric === 'khsxRma' && curCol.khsxBepGa === undefined) {
+              extra.khsxBepGa = Number(curCol.khsxNgay) || 0;
+            } else if (targetMetric === 'khsxBepGa' && curCol.khsxRma === undefined) {
+              extra.khsxRma = 0;
+            }
             updated[mIdx] = {
-              ...updated[mIdx],
+              ...curCol,
+              ...extra,
               [targetMetric]: num
             };
             cellsUpdatedCount++;
@@ -1078,10 +1106,91 @@ export const DCBGExcelDashboard: React.FC = () => {
                   })}
                 </tr>
 
-                {/* Row 8: KHSX NGÀY */}
-                <tr className="bg-slate-50/40 hover:bg-slate-50/80 border-t border-slate-200">
+                {/* Row 8a: KHSX NGÀY BG */}
+                <tr className="hover:bg-emerald-50/40 border-t border-slate-200">
+                  <td className="py-2 px-3 font-bold text-emerald-900 sticky left-0 bg-white border-r border-slate-200 shadow-xs">
+                    KHSX NGÀY BG
+                  </td>
+                  {localMatrix.map((col) => {
+                    const isSun = isColSunday(col);
+                    const valBg = col.khsxBepGa !== undefined ? col.khsxBepGa : (col.khsxNgay ?? 0);
+                    return (
+                      <td
+                        key={col.id}
+                        className={`p-1 text-center ${
+                          col.isMonthlyTotal
+                            ? 'bg-slate-100 font-bold text-slate-900 border-r border-slate-200'
+                            : col.isWeeklyTotal
+                            ? 'bg-blue-50/70 font-bold text-blue-900 border-r border-slate-200'
+                            : isSun
+                            ? 'bg-amber-100/75 font-semibold text-amber-950 border-r border-amber-200/90'
+                            : 'bg-white border-r border-slate-200'
+                        }`}
+                      >
+                        {col.isWeeklyTotal || col.isMonthlyTotal ? (
+                          <span className="font-bold text-emerald-800">{formatValue(valBg)}</span>
+                        ) : (
+                          <input
+                            type="number"
+                            step="1"
+                            disabled={!canEditCell(col)}
+                            value={valBg}
+                            onChange={(e) => handleMatrixCellChange(col.id, 'khsxBepGa', e.target.value)}
+                            className={getInputClass(col)}
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+
+                {/* Row 8b: KHSX NGÀY RMA */}
+                <tr className="hover:bg-purple-50/40">
+                  <td className="py-2 px-3 font-bold text-purple-900 sticky left-0 bg-white border-r border-slate-200 shadow-xs">
+                    KHSX NGÀY RMA
+                  </td>
+                  {localMatrix.map((col) => {
+                    const isSun = isColSunday(col);
+                    const valRma = col.khsxRma ?? 0;
+                    return (
+                      <td
+                        key={col.id}
+                        className={`p-1 text-center ${
+                          col.isMonthlyTotal
+                            ? 'bg-slate-100 font-bold text-slate-900 border-r border-slate-200'
+                            : col.isWeeklyTotal
+                            ? 'bg-blue-50/70 font-bold text-blue-900 border-r border-slate-200'
+                            : isSun
+                            ? 'bg-amber-100/75 font-semibold text-amber-950 border-r border-amber-200/90'
+                            : 'bg-white border-r border-slate-200'
+                        }`}
+                      >
+                        {col.isWeeklyTotal || col.isMonthlyTotal ? (
+                          <span className="font-bold text-purple-800">{formatValue(valRma)}</span>
+                        ) : (
+                          <input
+                            type="number"
+                            step="1"
+                            disabled={!canEditCell(col)}
+                            value={valRma}
+                            onChange={(e) => handleMatrixCellChange(col.id, 'khsxRma', e.target.value)}
+                            className={getInputClass(col)}
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+
+                {/* Row 8c: KHSX NGÀY (TỔNG = BG + RMA) */}
+                <tr className="bg-slate-50/60 hover:bg-slate-100/70 border-t border-slate-200">
                   <td className="py-2 px-3 font-bold text-slate-800 sticky left-0 bg-slate-100 border-r border-slate-200 shadow-xs">
-                    KHSX NGÀY
+                    <div className="flex items-center justify-between gap-1">
+                      <span>KHSX NGÀY</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 font-bold border border-slate-300" title="Công thức: = KHSX NGÀY BG + KHSX NGÀY RMA">
+                        = BG + RMA
+                      </span>
+                    </div>
                   </td>
                   {localMatrix.map((col) => {
                     const isSun = isColSunday(col);
@@ -1098,18 +1207,7 @@ export const DCBGExcelDashboard: React.FC = () => {
                             : 'text-slate-800 border-slate-200'
                         }`}
                       >
-                        {col.isWeeklyTotal || col.isMonthlyTotal ? (
-                          formatValue(col.khsxNgay || 0)
-                        ) : (
-                          <input
-                            type="number"
-                            step="1"
-                            disabled={!canEditCell(col)}
-                            value={col.khsxNgay ?? ''}
-                            onChange={(e) => handleMatrixCellChange(col.id, 'khsxNgay', e.target.value)}
-                            className="w-full text-center bg-transparent focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500 rounded py-0.5 text-xs font-semibold text-slate-900"
-                          />
-                        )}
+                        {formatValue(col.khsxNgay || 0)}
                       </td>
                     );
                   })}

@@ -273,21 +273,10 @@ export const StorageService = {
       if (parsed && Array.isArray(parsed) && parsed.length > 0) {
         let changed = false;
 
-        // Tháng mới (Tháng 11/2026 trở đi): chỉ kiểm tra dọn dữ liệu mẫu giả định cũ MỘT LẦN DUY NHẤT khi chưa từng được người dùng lưu
+        // Đánh dấu đã migrate để không bao giờ xóa dữ liệu cũ của Nhóm RO
         const migratedKey = `${key}_migrated_v2`;
-        if (((year === 2026 && monthIndex0 >= 10) || year > 2026) && !localStorage.getItem(migratedKey)) {
-          const dummyDayCount = parsed.filter(c =>
-            !c.isWeeklyTotal && !c.isMonthlyTotal && (
-              (c.khsxNgay === 720 && c.congChinhThuc >= 55 && c.congChinhThuc <= 58 && c.tongNhanSuLine === 56) ||
-              (c.congChinhThuc === 55 && c.congThoiVu === 14 && c.tongNhanSuLine === 56)
-            )
-          ).length;
+        if (!localStorage.getItem(migratedKey)) {
           localStorage.setItem(migratedKey, '1');
-          if (dummyDayCount >= 10) {
-            parsed = generateMonthROMatrix(year, monthIndex0);
-            localStorage.setItem(key, JSON.stringify(parsed));
-            return parsed;
-          }
         }
 
         // Only run legacy isOff migration for historical June (monthIndex0 === 5)
@@ -324,10 +313,22 @@ export const StorageService = {
           });
         }
 
-        // Đảm bảo dữ liệu Tháng 10 Line RO Tuần 44 (23 - 29/Oct) luôn chuẩn 100% theo Hình 1 (NSLĐ = 114.8%)
-        if (monthIndex0 === 9 && year === 2026) {
-          const w44Col = parsed.find(c => c.isWeeklyTotal && (c.label.includes('W44') || c.id.includes('w4-10-29')));
-          if (!w44Col || w44Col.nsldTheoNgay !== 114.8) {
+        // Chỉ khởi tạo dữ liệu chuẩn W44 Tháng 10 MỘT LẦN DUY NHẤT nếu các ngày 23-29/10 chưa có dữ liệu; tuyệt đối không ghi đè dữ liệu người dùng đã chỉnh sửa
+        const w44SeedKey = `${key}_w44_seeded_v1`;
+        if (monthIndex0 === 9 && year === 2026 && !localStorage.getItem(w44SeedKey)) {
+          localStorage.setItem(w44SeedKey, '1');
+          const w44TargetDays = [23, 24, 26, 27, 28, 29];
+          const hasAnyW44Data = parsed.some(c => {
+            const mDay = c.label.match(/^(\d{2})-Oct/i);
+            if (!mDay) return false;
+            const dNum = parseInt(mDay[1], 10);
+            return w44TargetDays.includes(dNum) && (
+              (Number(c.sanLuongLineChinh) || 0) > 0 ||
+              (Number(c.congChinhThuc) || 0) > 0 ||
+              (Number(c.congThoiVu) || 0) > 0
+            );
+          });
+          if (!hasAnyW44Data) {
             changed = true;
             const dayMap: Record<number, { ct: number; tv: number; sl: number; khsx: number; nsLine: number; nsNghi: number; tiLe: number }> = {
               23: { ct: 66.5, tv: 20, sl: 938, khsx: 1128, nsLine: 51, nsNghi: 4, tiLe: 92.2 },
@@ -366,14 +367,46 @@ export const StorageService = {
           }
         }
 
-
         parsed = recalculateROMatrix(parsed);
         if (changed) {
           localStorage.setItem(key, JSON.stringify(parsed));
         }
         return parsed;
       }
-      return generateMonthROMatrix(year, monthIndex0);
+
+      // Khi chưa có ma trận tháng này trong localStorage, khởi tạo và giữ nguyên dữ liệu ngày đã lưu trong DCRO (nếu có)
+      let generated = generateMonthROMatrix(year, monthIndex0);
+      try {
+        const dcroStr = localStorage.getItem(STORAGE_KEYS.DCRO);
+        if (dcroStr) {
+          const dcroList: DailyDCRORecord[] = JSON.parse(dcroStr);
+          const monthPrefix = `${year}-${String(monthIndex0 + 1).padStart(2, '0')}-`;
+          const matchingRecs = dcroList.filter(r => r.date && r.date.startsWith(monthPrefix));
+          const initialIds = new Set(INITIAL_DCRO_RECORDS.map(r => r.id));
+          const userRecs = matchingRecs.filter(r => !initialIds.has(r.id));
+          if (userRecs.length > 0) {
+            generated = generated.map(col => {
+              if (col.isWeeklyTotal || col.isMonthlyTotal || !col.dateStr) return col;
+              const rec = userRecs.find(r => r.date === col.dateStr);
+              if (!rec) return col;
+              return {
+                ...col,
+                congChinhThuc: rec.congChinhThuc ?? col.congChinhThuc,
+                congThoiVu: rec.congThoiVu ?? col.congThoiVu,
+                sanLuongLineChinh: rec.sanLuongLineChinh ?? col.sanLuongLineChinh,
+                dinhMucSlTheoNs: rec.dinhMucSlTheoNs ?? col.dinhMucSlTheoNs,
+                khsxNgay: rec.khsxNgay ?? col.khsxNgay,
+                tongNhanSuLine: rec.tongNhanSuLine ?? col.tongNhanSuLine,
+                nhanSuNghi: rec.nhanSuNghi ?? col.nhanSuNghi,
+                tiLeDiLam: rec.tiLeDiLam ?? col.tiLeDiLam,
+                tiLeLoiThaoTac: rec.tiLeLoiThaoTac ?? col.tiLeLoiThaoTac,
+              };
+            });
+            generated = recalculateROMatrix(generated);
+          }
+        }
+      } catch {}
+      return generated;
     } catch {
       return generateMonthROMatrix(year, monthIndex0);
     }
@@ -388,6 +421,9 @@ export const StorageService = {
       const key = `${STORAGE_KEYS.MATRIX_RO}_${year}_${monthIndex0 + 1}`;
       localStorage.setItem(key, JSON.stringify(cols));
       localStorage.setItem(`${key}_migrated_v2`, '1');
+      if (monthIndex0 === 9 && year === 2026) {
+        localStorage.setItem(`${key}_w44_seeded_v1`, '1');
+      }
       if (monthIndex0 === 5 && year === 2026) {
         localStorage.setItem(STORAGE_KEYS.MATRIX_RO, JSON.stringify(cols));
       }
@@ -448,6 +484,11 @@ export const StorageService = {
               updatedCol.khsxNgay = col.isWeeklyTotal || col.isMonthlyTotal || isFuture ? 0 : 720;
               updatedCol.tiLeHoanThanhKhsx = isFuture ? 0 : 100.0;
             }
+          }
+          if (updatedCol.khsxBepGa === undefined && updatedCol.khsxRma === undefined) {
+            changed = true;
+            updatedCol.khsxBepGa = Number(updatedCol.khsxNgay) || 0;
+            updatedCol.khsxRma = 0;
           }
           if (year === 2026 && monthIndex0 === 9) {
             const dayNum = parseInt(updatedCol.label.split('-')[0], 10);
@@ -615,6 +656,10 @@ export const StorageService = {
       Object.entries(backupData).forEach(([k, val]) => {
         if (k.startsWith('pxlr_')) {
           localStorage.setItem(k, typeof val === 'string' ? val : JSON.stringify(val));
+          if (k.startsWith('pxlr_matrix_ro_v1_')) {
+            localStorage.setItem(`${k}_migrated_v2`, '1');
+            localStorage.setItem(`${k}_w44_seeded_v1`, '1');
+          }
         }
       });
 

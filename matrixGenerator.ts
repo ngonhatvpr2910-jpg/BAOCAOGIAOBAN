@@ -47,8 +47,11 @@ export function recalculateBGMatrix(cols: ExcelMatrixBGColumn[]): ExcelMatrixBGC
       // 2. NSLĐ Theo Ngày = (Tổng Sản Lượng Quy Đổi / Định Mức SL Theo NS) * 100
       const nsld = dm > 0 ? Number(((totalSl / dm) * 100).toFixed(1)) : 0;
 
-      // 3. Tỉ Lệ Hoàn Thành KHSX = (Tổng Sản Lượng Quy Đổi / KHSX Ngày) * 100
-      const khsx = Number(c.khsxNgay) || 0;
+      // 3. KHSX Ngày (tách riêng BG và RMA) & Tỉ Lệ Hoàn Thành KHSX = (Tổng Sản Lượng Quy Đổi / KHSX Ngày) * 100
+      const hasSplitKhsx = c.khsxBepGa !== undefined || c.khsxRma !== undefined;
+      const khsxBepGa = hasSplitKhsx ? (Number(c.khsxBepGa) || 0) : (Number(c.khsxNgay) || 0);
+      const khsxRma = hasSplitKhsx ? (Number(c.khsxRma) || 0) : 0;
+      const khsx = khsxBepGa + khsxRma;
       const khsxRate = khsx > 0 ? Number(((totalSl / khsx) * 100).toFixed(1)) : 0;
 
       // 4. Tỉ Lệ Đi Làm = ((Tổng Nhân Sự Line - Nhân Sự Nghỉ) / Tổng Nhân Sự Line) * 100
@@ -62,6 +65,9 @@ export function recalculateBGMatrix(cols: ExcelMatrixBGColumn[]): ExcelMatrixBGC
         tongSanLuongQuyDoi: totalSl,
         dinhMucSlTheoNs: dm,
         nsldTheoNgay: sanitizePercentage(nsld),
+        khsxBepGa,
+        khsxRma,
+        khsxNgay: khsx,
         tiLeHoanThanhKhsx: sanitizePercentage(khsxRate),
         tiLeDiLam: attendance
       };
@@ -94,7 +100,9 @@ export function recalculateBGMatrix(cols: ExcelMatrixBGColumn[]): ExcelMatrixBGC
       const nsld = totalCong > 0 
         ? Number(((totalSL / (totalCong * 9.03)) * 100).toFixed(1)) 
         : (dm > 0 ? Number(((totalSL / dm) * 100).toFixed(1)) : 0);
-      const khsx = currentWeekDays.reduce((s, d) => s + (Number(d.khsxNgay) || 0), 0);
+      const khsxBepGa = currentWeekDays.reduce((s, d) => s + (d.khsxBepGa !== undefined ? (Number(d.khsxBepGa) || 0) : (Number(d.khsxNgay) || 0)), 0);
+      const khsxRma = currentWeekDays.reduce((s, d) => s + (Number(d.khsxRma) || 0), 0);
+      const khsx = khsxBepGa + khsxRma;
       // CÔNG THỨC CHUẨN: (Sản lượng quy đổi bếp gas + Sản lượng quy đổi RMA) / KHSX Ngày
       const tiLeKhsx = khsx > 0 ? Number(((totalSL / khsx) * 100).toFixed(1)) : 0;
       const nsLine = currentWeekDays.reduce((s, d) => s + (Number(d.tongNhanSuLine) || 0), 0);
@@ -123,6 +131,8 @@ export function recalculateBGMatrix(cols: ExcelMatrixBGColumn[]): ExcelMatrixBGC
         tongSanLuongQuyDoi: totalSL,
         dinhMucSlTheoNs: dm,
         nsldTheoNgay: nsld,
+        khsxBepGa,
+        khsxRma,
         khsxNgay: khsx,
         tiLeHoanThanhKhsx: tiLeKhsx,
         tongNhanSuLine: nsLine,
@@ -147,7 +157,9 @@ export function recalculateBGMatrix(cols: ExcelMatrixBGColumn[]): ExcelMatrixBGC
     // CÔNG THỨC CHUẨN NSLĐ THÁNG BẾP GAS:
     // (Tổng sản phẩm quy đổi bếp gas + Tổng sản phẩm quy đổi RMA) chia cho Định mức theo Tổng công (Công bếp gas + Công thời vụ + Công RMA)
     const nsld = dm > 0 ? Number(((totalSL / dm) * 100).toFixed(1)) : (totalCong > 0 ? Number(((totalSL / (totalCong * 9.03)) * 100).toFixed(1)) : 0);
-    const khsx = allWorkingDays.reduce((s, d) => s + (Number(d.khsxNgay) || 0), 0);
+    const khsxBepGa = allWorkingDays.reduce((s, d) => s + (d.khsxBepGa !== undefined ? (Number(d.khsxBepGa) || 0) : (Number(d.khsxNgay) || 0)), 0);
+    const khsxRma = allWorkingDays.reduce((s, d) => s + (Number(d.khsxRma) || 0), 0);
+    const khsx = khsxBepGa + khsxRma;
     // CÔNG THỨC CHUẨN: (Sản lượng quy đổi bếp gas + Sản lượng quy đổi RMA) / KHSX Ngày
     const tiLeKhsx = khsx > 0 ? Number(((totalSL / khsx) * 100).toFixed(1)) : 0;
     const nsLine = allWorkingDays.reduce((s, d) => s + (Number(d.tongNhanSuLine) || 0), 0);
@@ -165,6 +177,8 @@ export function recalculateBGMatrix(cols: ExcelMatrixBGColumn[]): ExcelMatrixBGC
       tongSanLuongQuyDoi: totalSL,
       dinhMucSlTheoNs: dm,
       nsldTheoNgay: nsld,
+      khsxBepGa,
+      khsxRma,
       khsxNgay: khsx,
       tiLeHoanThanhKhsx: tiLeKhsx,
       tongNhanSuLine: nsLine,
@@ -323,6 +337,8 @@ export function generateMonthBGMatrix(year: number, monthIndex0: number): ExcelM
       sanLuongRma: slRma,
       dinhMucSlTheoNs: dm,
       nsldTheoNgay: nsld,
+      khsxBepGa: baseKhsx,
+      khsxRma: 0,
       khsxNgay: baseKhsx,
       tiLeHoanThanhKhsx: baseKhsx > 0 ? Number(((totalSl / baseKhsx) * 100).toFixed(1)) : 0,
       tongNhanSuLine: nsLine,

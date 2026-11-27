@@ -61,7 +61,9 @@ function parseBGSheet(rows: any[][], year: number, monthIndex0: number): ExcelMa
     if (excelColIdx === -1) return col;
     
     const updated = { ...col };
+    const hasSplitRows = Boolean(dataMap['khsxBepGa'] || dataMap['khsxRma']);
     Object.keys(dataMap).forEach(key => {
+      if (hasSplitRows && key === 'khsxNgay') return;
       const rawCell = dataMap[key][excelColIdx];
       let val = extractNumericCell(rawCell);
       if (val !== null) {
@@ -71,7 +73,14 @@ function parseBGSheet(rows: any[][], year: number, monthIndex0: number): ExcelMa
         } else if (key === 'tiLeDiLam') {
           if (val > 0 && val < 2) val = val * 100;
         }
-        (updated as any)[key] = Number(val.toFixed(1));
+        const rounded = Number(val.toFixed(1));
+        if (!hasSplitRows && key === 'khsxNgay') {
+          updated.khsxBepGa = rounded;
+          updated.khsxRma = 0;
+          updated.khsxNgay = rounded;
+        } else {
+          (updated as any)[key] = rounded;
+        }
       }
     });
     
@@ -179,11 +188,13 @@ export async function exportProductionTemplate(year: number, monthIndex0: number
     { label: 'SẢN LƯỢNG QUY ĐỔI RMA', key: 'sanLuongRma', isInput: true, numFmt: '#,##0' },
     { label: 'ĐỊNH MỨC SL THEO NS', key: 'dinhMucSlTheoNs', isInput: false, numFmt: '#,##0.0', formula: (c: string) => `(${c}2+${c}3+${c}4)*9.03` },
     { label: 'NSLĐ THEO NGÀY', key: 'nsldTheoNgay', isInput: false, numFmt: '0.0%', formula: (c: string) => `IFERROR((${c}5+${c}6)/${c}7, 0)` },
-    { label: 'KHSX NGÀY', key: 'khsxNgay', isInput: true, numFmt: '#,##0' },
-    { label: 'TỈ LỆ HOÀN THÀNH KHSX', key: 'tiLeHoanThanhKhsx', isInput: false, numFmt: '0.0%', formula: (c: string) => `IFERROR((${c}5+${c}6)/${c}9, 0)` },
+    { label: 'KHSX NGÀY BG', key: 'khsxBepGa', isInput: true, numFmt: '#,##0' },
+    { label: 'KHSX NGÀY RMA', key: 'khsxRma', isInput: true, numFmt: '#,##0' },
+    { label: 'KHSX NGÀY', key: 'khsxNgay', isInput: false, numFmt: '#,##0', formula: (c: string) => `${c}9+${c}10` },
+    { label: 'TỈ LỆ HOÀN THÀNH KHSX', key: 'tiLeHoanThanhKhsx', isInput: false, numFmt: '0.0%', formula: (c: string) => `IFERROR((${c}5+${c}6)/${c}11, 0)` },
     { label: 'Tổng nhân sự Line', key: 'tongNhanSuLine', isInput: true, numFmt: '#,##0' },
     { label: 'Nhân sự nghỉ', key: 'nhanSuNghi', isInput: true, numFmt: '#,##0' },
-    { label: 'TỈ LỆ ĐI LÀM', key: 'tiLeDiLam', isInput: false, numFmt: '0.0%', formula: (c: string) => `IFERROR((${c}11-${c}12)/${c}11, 0)` },
+    { label: 'TỈ LỆ ĐI LÀM', key: 'tiLeDiLam', isInput: false, numFmt: '0.0%', formula: (c: string) => `IFERROR((${c}13-${c}14)/${c}13, 0)` },
   ];
 
   // Định nghĩa các chỉ số dòng cho RO
@@ -598,8 +609,10 @@ function bgMetricToKey(label: string): string | null {
   if (l.includes('SẢN LƯỢNG QUY ĐỔI RMA')) return 'sanLuongRma';
   if (l.includes('ĐỊNH MỨC SL THEO NS')) return 'dinhMucSlTheoNs';
   if (l.includes('NSLĐ THEO NGÀY')) return 'nsldTheoNgay';
-  if (l.includes('KHSX NGÀY')) return 'khsxNgay';
+  if (l.includes('KHSX') && (l.includes('BẾP GA') || l.includes('BEP GA') || /\bBG\b/.test(l))) return 'khsxBepGa';
+  if (l.includes('KHSX') && l.includes('RMA')) return 'khsxRma';
   if (l.includes('TỈ LỆ HOÀN THÀNH KHSX')) return 'tiLeHoanThanhKhsx';
+  if (l.includes('KHSX NGÀY')) return 'khsxNgay';
   if (l.includes('TỔNG NHÂN SỰ LINE')) return 'tongNhanSuLine';
   if (l.includes('NHÂN SỰ NGHỈ')) return 'nhanSuNghi';
   if (l.includes('TỈ LỆ ĐI LÀM')) return 'tiLeDiLam';

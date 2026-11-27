@@ -20,9 +20,10 @@ const BG_METRIC_OPTIONS = [
   { key: 'congRma', label: 'CÔNG RMA (Hàng 3)' },
   { key: 'sanLuongBepGa', label: 'SẢN LƯỢNG QUY ĐỔI Bếp Ga (Hàng 4)' },
   { key: 'sanLuongRma', label: 'SẢN LƯỢNG QUY ĐỔI RMA (Hàng 5)' },
-  { key: 'khsxNgay', label: 'KHSX NGÀY (Hàng 8)' },
-  { key: 'tongNhanSuLine', label: 'Tổng nhân sự Line (Hàng 10)' },
-  { key: 'nhanSuNghi', label: 'Nhân sự nghỉ (Hàng 11)' },
+  { key: 'khsxBepGa', label: 'KHSX NGÀY BG (Hàng 8)' },
+  { key: 'khsxRma', label: 'KHSX NGÀY RMA (Hàng 9)' },
+  { key: 'tongNhanSuLine', label: 'Tổng nhân sự Line (Hàng 11)' },
+  { key: 'nhanSuNghi', label: 'Nhân sự nghỉ (Hàng 12)' },
 ];
 
 const RO_METRIC_OPTIONS = [
@@ -72,7 +73,7 @@ export const ExcelPasteModal: React.FC<ExcelPasteModalProps> = ({
   // Metric keys order
   const metricKeys = useMemo(() => {
     if (type === 'BG') {
-      return ['congBepGa', 'congThoiVu', 'congRma', 'sanLuongBepGa', 'sanLuongRma', 'khsxNgay', 'tongNhanSuLine', 'nhanSuNghi'];
+      return ['congBepGa', 'congThoiVu', 'congRma', 'sanLuongBepGa', 'sanLuongRma', 'khsxBepGa', 'khsxRma', 'tongNhanSuLine', 'nhanSuNghi'];
     } else {
       return ['congChinhThuc', 'congThoiVu', 'sanLuongLineChinh', 'khsxNgay', 'tongNhanSuLine', 'nhanSuNghi'];
     }
@@ -111,8 +112,18 @@ export const ExcelPasteModal: React.FC<ExcelPasteModalProps> = ({
           if (num !== null) {
             const mIdx = updated.findIndex(c => c.id === targetDay.id);
             if (mIdx !== -1) {
+              const curCol = updated[mIdx] as ExcelMatrixBGColumn;
+              const extra: Partial<ExcelMatrixBGColumn> = {};
+              if (type === 'BG') {
+                if (targetMetric === 'khsxRma' && curCol.khsxBepGa === undefined) {
+                  extra.khsxBepGa = Number(curCol.khsxNgay) || 0;
+                } else if (targetMetric === 'khsxBepGa' && curCol.khsxRma === undefined) {
+                  extra.khsxRma = 0;
+                }
+              }
               updated[mIdx] = {
-                ...updated[mIdx],
+                ...curCol,
+                ...extra,
                 [targetMetric]: num
               };
             }
@@ -137,8 +148,18 @@ export const ExcelPasteModal: React.FC<ExcelPasteModalProps> = ({
         if (num !== null) {
           const mIdx = updated.findIndex(c => c.id === targetDay.id);
           if (mIdx !== -1) {
+            const curCol = updated[mIdx] as ExcelMatrixBGColumn;
+            const extra: Partial<ExcelMatrixBGColumn> = {};
+            if (type === 'BG') {
+              if (targetMetric === 'khsxRma' && curCol.khsxBepGa === undefined) {
+                extra.khsxBepGa = Number(curCol.khsxNgay) || 0;
+              } else if (targetMetric === 'khsxBepGa' && curCol.khsxRma === undefined) {
+                extra.khsxRma = 0;
+              }
+            }
             updated[mIdx] = {
-              ...updated[mIdx],
+              ...curCol,
+              ...extra,
               [targetMetric]: num
             };
           }

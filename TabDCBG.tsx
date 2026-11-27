@@ -20,6 +20,8 @@ export const TabDCBG: React.FC = () => {
     sanLuongBepGa: activeDCBGRecord.sanLuongBepGa,
     sanLuongRma: activeDCBGRecord.sanLuongRma,
     dinhMucSlTheoNs: activeDCBGRecord.dinhMucSlTheoNs,
+    khsxBepGa: activeDCBGRecord.khsxBepGa ?? activeDCBGRecord.khsxNgay ?? 0,
+    khsxRma: activeDCBGRecord.khsxRma ?? 0,
     khsxNgay: activeDCBGRecord.khsxNgay || 0,
     tongNhanSuLine: activeDCBGRecord.tongNhanSuLine,
     nhanSuNghi: activeDCBGRecord.nhanSuNghi,
@@ -32,6 +34,8 @@ export const TabDCBG: React.FC = () => {
 
   // Sync formData when activeDCBGRecord changes
   React.useEffect(() => {
+    const khGa = activeDCBGRecord.khsxBepGa ?? activeDCBGRecord.khsxNgay ?? 0;
+    const khRma = activeDCBGRecord.khsxRma ?? 0;
     setFormData({
       congBepGa: activeDCBGRecord.congBepGa,
       congThoiVu: activeDCBGRecord.congThoiVu,
@@ -39,7 +43,9 @@ export const TabDCBG: React.FC = () => {
       sanLuongBepGa: activeDCBGRecord.sanLuongBepGa,
       sanLuongRma: activeDCBGRecord.sanLuongRma,
       dinhMucSlTheoNs: activeDCBGRecord.dinhMucSlTheoNs,
-      khsxNgay: activeDCBGRecord.khsxNgay || 0,
+      khsxBepGa: khGa,
+      khsxRma: khRma,
+      khsxNgay: activeDCBGRecord.khsxNgay ?? (khGa + khRma),
       tongNhanSuLine: activeDCBGRecord.tongNhanSuLine,
       nhanSuNghi: activeDCBGRecord.nhanSuNghi,
       chiPhiHangHong: activeDCBGRecord.chiPhiHangHong,
@@ -62,6 +68,10 @@ export const TabDCBG: React.FC = () => {
         next.dinhMucSlTheoNs = Number((sumCong * 9.03).toFixed(1));
       }
 
+      if (field === 'khsxBepGa' || field === 'khsxRma') {
+        next.khsxNgay = (Number(next.khsxBepGa) || 0) + (Number(next.khsxRma) || 0);
+      }
+
       return next;
     });
   };
@@ -79,7 +89,7 @@ export const TabDCBG: React.FC = () => {
   const previewTongSanLuong = (Number(formData.sanLuongBepGa) || 0) + (Number(formData.sanLuongRma) || 0);
   const previewNsld = formData.dinhMucSlTheoNs > 0 ? ((previewTongSanLuong / formData.dinhMucSlTheoNs) * 100).toFixed(2) : '0';
   const previewDiLam = formData.tongNhanSuLine > 0 ? (((formData.tongNhanSuLine - formData.nhanSuNghi) / formData.tongNhanSuLine) * 100).toFixed(2) : '0';
-  const previewKhsx = Number(formData.khsxNgay) || 0;
+  const previewKhsx = (Number(formData.khsxBepGa) || 0) + (Number(formData.khsxRma) || 0);
   // CÔNG THỨC: TỈ LỆ HOÀN THÀNH KHSX = (SL BẾP GA + SL RMA) / KHSX NGÀY
   const previewTiLeKhsx = previewKhsx > 0 ? (((Number(formData.sanLuongBepGa) + Number(formData.sanLuongRma)) / previewKhsx) * 100).toFixed(1) : '0';
 
@@ -203,8 +213,8 @@ export const TabDCBG: React.FC = () => {
             {previewTiLeKhsx}%
           </div>
           <div className="text-[11px] text-blue-800 mt-1 flex justify-between">
-            <span>KHSX ngày: <strong>{previewKhsx} sp</strong></span>
-            <span className="font-semibold text-blue-700">= ({formData.sanLuongBepGa || 0} + {formData.sanLuongRma || 0})/{previewKhsx}</span>
+            <span>KHSX: <strong>{previewKhsx} sp</strong></span>
+            <span className="font-semibold text-blue-700">BG: {formData.khsxBepGa || 0} + RMA: {formData.khsxRma || 0}</span>
           </div>
         </div>
 
@@ -359,6 +369,49 @@ export const TabDCBG: React.FC = () => {
                   value={formData.dinhMucSlTheoNs}
                   onChange={(e) => handleChange('dinhMucSlTheoNs', e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-blue-700 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 outline-hidden transition"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+              <div>
+                <label className="block text-xs font-semibold text-emerald-800 mb-1">
+                  KHSX NGÀY BG <span className="text-slate-400 font-normal">(Bếp Ga)</span>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  disabled={!effectiveCanEdit}
+                  value={formData.khsxBepGa}
+                  onChange={(e) => handleChange('khsxBepGa', e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-emerald-800 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 outline-hidden transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-purple-800 mb-1">
+                  KHSX NGÀY RMA <span className="text-slate-400 font-normal">(Bảo hành/Sửa chữa)</span>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  disabled={!effectiveCanEdit}
+                  value={formData.khsxRma}
+                  onChange={(e) => handleChange('khsxRma', e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-purple-800 focus:bg-white focus:border-purple-500 focus:ring-2 focus:ring-purple-200 outline-hidden transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  TỔNG KHSX NGÀY <span className="text-slate-400 font-normal">(= BG + RMA)</span>
+                </label>
+                <input
+                  type="number"
+                  readOnly
+                  disabled
+                  value={previewKhsx}
+                  className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-700 outline-hidden"
                 />
               </div>
             </div>

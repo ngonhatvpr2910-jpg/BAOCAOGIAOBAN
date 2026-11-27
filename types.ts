@@ -28,7 +28,9 @@ export interface DailyDCBGRecord {
   tongSanLuongQuyDoi?: number; // Tổng sản lượng quy đổi
   nsldTheoNgay?: number;    // NSLĐ THEO NGÀY (%)
   tiLeDiLam: number;       // TỈ LỆ ĐI LÀM (%)
-  khsxNgay?: number;       // KHSX NGÀY
+  khsxBepGa?: number;      // KHSX NGÀY BG (Bếp Ga)
+  khsxRma?: number;        // KHSX NGÀY RMA
+  khsxNgay?: number;       // KHSX NGÀY (Tổng BG + RMA)
   tiLeHoanThanhKhsx?: number; // TỈ LỆ HOÀN THÀNH KHSX (%) = (SL BẾP GA + SL RMA) / KHSX NGÀY
 }
 
@@ -228,7 +230,9 @@ export interface ExcelMatrixBGColumn {
   tongSanLuongQuyDoi?: number;
   dinhMucSlTheoNs: number;
   nsldTheoNgay: number; // %
-  khsxNgay: number;
+  khsxBepGa?: number; // KHSX NGÀY BG (Bếp Ga)
+  khsxRma?: number; // KHSX NGÀY RMA
+  khsxNgay: number; // Tổng KHSX NGÀY (BG + RMA)
   tiLeHoanThanhKhsx: number; // %
   tongNhanSuLine: number;
   nhanSuNghi: number;

@@ -20,7 +20,7 @@ import {
 import { StorageService } from './storage';
 import { synchronizeSlide3Data } from './defectCostSyncService';
 import { getSyncedQualityForPXLR, rollupDailyToQualityCharts, autoSyncDailyRecordWeeks } from './qualityFormulas';
-import { recalculateBGMatrix, recalculateROMatrix, applyWeekCutoffsToBGMatrix, applyWeekCutoffsToROMatrix, WeekLabelMode } from './matrixGenerator';
+import { recalculateBGMatrix, recalculateROMatrix, applyWeekCutoffsToBGMatrix, applyWeekCutoffsToROMatrix, WeekLabelMode, MONTH_NAMES_SHORT } from './matrixGenerator';
 import { 
   MONTHLY_HISTORY, 
   WEEKLY_HISTORY,
@@ -322,8 +322,11 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const nsldTheoNgay = dinhMucSlTheoNs > 0 ? Number(((tongSanLuongQuyDoi / dinhMucSlTheoNs) * 100).toFixed(2)) : 0;
     const tiLeDiLam = tongNhanSuLine > 0 ? Number((((tongNhanSuLine - nhanSuNghi) / tongNhanSuLine) * 100).toFixed(2)) : 0;
     
-    // KHSX Ngày & Tỉ lệ hoàn thành KHSX = (Sản lượng quy đổi bếp gas + Sản lượng quy đổi RMA) / KHSX Ngày
-    const khsxNgay = Number(r.khsxNgay) || 0;
+    // KHSX Ngày (tách riêng BG và RMA) & Tỉ lệ hoàn thành KHSX = (Sản lượng quy đổi bếp gas + Sản lượng quy đổi RMA) / KHSX Ngày
+    const hasSplitKhsx = r.khsxBepGa !== undefined || r.khsxRma !== undefined;
+    const khsxBepGa = hasSplitKhsx ? (Number(r.khsxBepGa) || 0) : (Number(r.khsxNgay) || 0);
+    const khsxRma = hasSplitKhsx ? (Number(r.khsxRma) || 0) : 0;
+    const khsxNgay = khsxBepGa + khsxRma;
     const tiLeHoanThanhKhsx = khsxNgay > 0 ? Number(((tongSanLuongQuyDoi / khsxNgay) * 100).toFixed(1)) : 0;
 
     return {
@@ -344,6 +347,8 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       tongSanLuongQuyDoi,
       nsldTheoNgay,
       tiLeDiLam,
+      khsxBepGa,
+      khsxRma,
       khsxNgay,
       tiLeHoanThanhKhsx,
     };
@@ -465,6 +470,16 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     
     const updatedMatrix = currentMatrix.map(col => {
       if (col.id === targetId || col.dateStr === selectedDate) {
+        const nextKhsxBepGa = changes.khsxBepGa !== undefined
+          ? Number(changes.khsxBepGa)
+          : (col.khsxBepGa !== undefined ? col.khsxBepGa : (changes.khsxNgay !== undefined ? Number(changes.khsxNgay) : col.khsxNgay));
+        const nextKhsxRma = changes.khsxRma !== undefined
+          ? Number(changes.khsxRma)
+          : (col.khsxRma !== undefined ? col.khsxRma : 0);
+        const nextKhsxNgay = (changes.khsxBepGa !== undefined || changes.khsxRma !== undefined)
+          ? ((Number(nextKhsxBepGa) || 0) + (Number(nextKhsxRma) || 0))
+          : (changes.khsxNgay !== undefined ? Number(changes.khsxNgay) : ((Number(nextKhsxBepGa) || 0) + (Number(nextKhsxRma) || 0)));
+
         // Sync fields from changes
         return {
           ...col,
@@ -474,7 +489,9 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           sanLuongBepGa: changes.sanLuongBepGa !== undefined ? Number(changes.sanLuongBepGa) : col.sanLuongBepGa,
           sanLuongRma: changes.sanLuongRma !== undefined ? Number(changes.sanLuongRma) : col.sanLuongRma,
           dinhMucSlTheoNs: changes.dinhMucSlTheoNs !== undefined ? Number(changes.dinhMucSlTheoNs) : col.dinhMucSlTheoNs,
-          khsxNgay: changes.khsxNgay !== undefined ? Number(changes.khsxNgay) : col.khsxNgay,
+          khsxBepGa: nextKhsxBepGa,
+          khsxRma: nextKhsxRma,
+          khsxNgay: nextKhsxNgay,
           tongNhanSuLine: changes.tongNhanSuLine !== undefined ? Number(changes.tongNhanSuLine) : col.tongNhanSuLine,
           nhanSuNghi: changes.nhanSuNghi !== undefined ? Number(changes.nhanSuNghi) : col.nhanSuNghi,
           tiLeDiLam: changes.tiLeDiLam !== undefined ? Number(changes.tiLeDiLam) : col.tiLeDiLam,
@@ -518,9 +535,10 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const currentMatrix = StorageService.getMatrixROForMonth(year, monthIndex0);
     const dayStr = String(day).padStart(2, '0');
     const targetId = `ro-${year}-${month}-${dayStr}`;
+    const targetLabel = `${dayStr}-${MONTH_NAMES_SHORT[monthIndex0]}`;
     
     const updatedMatrix = currentMatrix.map(col => {
-      if (col.id === targetId || col.dateStr === selectedDate) {
+      if (col.id === targetId || col.dateStr === selectedDate || col.label === targetLabel) {
         return {
           ...col,
           congChinhThuc: changes.congChinhThuc !== undefined ? Number(changes.congChinhThuc) : col.congChinhThuc,
@@ -590,6 +608,8 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         tongSanLuongQuyDoi: (matrixCol.sanLuongBepGa || 0) + (matrixCol.sanLuongRma || 0),
         nsldTheoNgay: matrixCol.nsldTheoNgay ?? 0,
         tiLeDiLam: matrixCol.tiLeDiLam ?? 0,
+        khsxBepGa: matrixCol.khsxBepGa !== undefined ? matrixCol.khsxBepGa : (matrixCol.khsxNgay ?? 0),
+        khsxRma: matrixCol.khsxRma ?? 0,
         khsxNgay: matrixCol.khsxNgay ?? 0,
         tiLeHoanThanhKhsx: matrixCol.tiLeHoanThanhKhsx ?? 0,
       };
@@ -606,8 +626,10 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const currentMatrix = StorageService.getMatrixROForMonth(year, monthIndex0);
     const dayStr = String(day).padStart(2, '0');
     const targetId = `ro-${year}-${month}-${dayStr}`;
-    const matrixCol = currentMatrix.find(c => c.id === targetId || c.dateStr === selectedDate);
+    const targetLabel = `${dayStr}-${MONTH_NAMES_SHORT[monthIndex0]}`;
+    const matrixCol = currentMatrix.find(c => c.id === targetId || c.dateStr === selectedDate || c.label === targetLabel);
     const isHistorical = (year === 2026 && (monthIndex0 === 5 || monthIndex0 === 8 || monthIndex0 === 9));
+    const found = dcroRecords.find(r => r.date === selectedDate);
 
     if (matrixCol && !matrixCol.isWeeklyTotal && !matrixCol.isMonthlyTotal) {
       return {
@@ -619,9 +641,9 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         dinhMucSlTheoNs: matrixCol.dinhMucSlTheoNs ?? 0,
         tongNhanSuLine: matrixCol.tongNhanSuLine ?? 0,
         nhanSuNghi: matrixCol.nhanSuNghi ?? 0,
-        chiPhiHangHong: 0,
-        tiLeLoiThaoTac: matrixCol.tiLeLoiThaoTac ?? 0,
-        ghiChu: '',
+        chiPhiHangHong: found?.chiPhiHangHong ?? 0,
+        tiLeLoiThaoTac: matrixCol.tiLeLoiThaoTac ?? found?.tiLeLoiThaoTac ?? 0,
+        ghiChu: found?.ghiChu ?? '',
         tongCong: (matrixCol.congChinhThuc || 0) + (matrixCol.congThoiVu || 0),
         tongSanLuongQuyDoi: matrixCol.sanLuongLineChinh || 0,
         nsldTheoNgay: matrixCol.nsldTheoNgay ?? 0,
@@ -631,7 +653,6 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
     }
 
-    const found = dcroRecords.find(r => r.date === selectedDate);
     if (found) return found;
     return computeDCRO({ date: selectedDate, tongNhanSuLine: isHistorical ? 62 : 0, dinhMucSlTheoNs: isHistorical ? 540 : 0 });
   }, [dcroRecords, selectedDate, matrixRO]);
@@ -843,8 +864,10 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const updated = [...prev];
         dayCols.forEach(col => {
           if (!col.dateStr) return;
+          const existingIdx = updated.findIndex(r => r.date === col.dateStr);
+          const existing = existingIdx !== -1 ? updated[existingIdx] : undefined;
           const rec: DailyDCRORecord = {
-            id: col.id,
+            id: existing?.id || col.id,
             date: col.dateStr,
             congChinhThuc: Number(col.congChinhThuc) || 0,
             congThoiVu: Number(col.congThoiVu) || 0,
@@ -852,9 +875,9 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             dinhMucSlTheoNs: Number(col.dinhMucSlTheoNs) || 0,
             tongNhanSuLine: Number(col.tongNhanSuLine) || 0,
             nhanSuNghi: Number(col.nhanSuNghi) || 0,
-            chiPhiHangHong: 0,
-            tiLeLoiThaoTac: Number(col.tiLeLoiThaoTac) || 0,
-            ghiChu: '',
+            chiPhiHangHong: existing?.chiPhiHangHong ?? 0,
+            tiLeLoiThaoTac: col.tiLeLoiThaoTac !== undefined ? (Number(col.tiLeLoiThaoTac) || 0) : (existing?.tiLeLoiThaoTac ?? 0),
+            ghiChu: existing?.ghiChu ?? '',
             tongCong: (Number(col.congChinhThuc) || 0) + (Number(col.congThoiVu) || 0),
             tongSanLuongQuyDoi: Number(col.sanLuongLineChinh) || 0,
             nsldTheoNgay: Number(col.nsldTheoNgay) || 0,
@@ -862,9 +885,8 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             khsxNgay: Number(col.khsxNgay) || 0,
             tiLeHoanThanhKhsx: Number(col.tiLeHoanThanhKhsx) || 0,
           };
-          const existingIdx = updated.findIndex(r => r.date === col.dateStr);
           if (existingIdx !== -1) {
-            updated[existingIdx] = { ...updated[existingIdx], ...rec };
+            updated[existingIdx] = { ...existing, ...rec };
           } else {
             updated.push(rec);
           }
@@ -927,6 +949,8 @@ export const ProductionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             tongSanLuongQuyDoi: (Number(col.sanLuongBepGa) || 0) + (Number(col.sanLuongRma) || 0),
             nsldTheoNgay: Number(col.nsldTheoNgay) || 0,
             tiLeDiLam: Number(col.tiLeDiLam) || 100,
+            khsxBepGa: col.khsxBepGa !== undefined ? (Number(col.khsxBepGa) || 0) : (Number(col.khsxNgay) || 0),
+            khsxRma: Number(col.khsxRma) || 0,
             khsxNgay: Number(col.khsxNgay) || 0,
             tiLeHoanThanhKhsx: Number(col.tiLeHoanThanhKhsx) || 0,
           };

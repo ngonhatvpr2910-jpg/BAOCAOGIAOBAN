@@ -1060,6 +1060,16 @@ export function formatVNNumber(num: number, maxDecimals: number = 1): string {
   });
 }
 
+// Hệ số quy đổi sản phẩm RMA sang sản phẩm thực tế (chia cho 6.02)
+export const RMA_CONVERSION_FACTOR = 6.02;
+
+export function convertRmaToActual(convertedQty: number): number {
+  if (!convertedQty || convertedQty <= 0) return 0;
+  const actual = convertedQty / RMA_CONVERSION_FACTOR;
+  const rounded = Math.round(actual);
+  return rounded > 0 ? rounded : Number(actual.toFixed(1));
+}
+
 export const BASE_MONTHLY_SUMMARY: Record<string, ExecutiveSummaryPeriodResult> = {
   'Tháng 12': {
     periodLabel: 'Tháng 12',
@@ -2027,8 +2037,10 @@ export function getWeeklyExecutiveSummaryData(
         let sl = (u.actualOutput !== undefined && u.actualOutput > 0) ? u.actualOutput : parseVNNumber(u.actualOutputLabel);
 
         if (weekColBG) {
-          // CÔNG THỨC CHUẨN: KHSX ngày là kế hoạch; sản phẩm quy đổi Bếp Ga là thực hiện kế hoạch
-          kh = Number(weekColBG.khsxNgay) || 0;
+          // CÔNG THỨC CHUẨN: KHSX NGÀY BG là kế hoạch riêng của Line Bếp Ga; SL quy đổi Bếp Ga là thực hiện kế hoạch BG
+          kh = weekColBG.khsxBepGa !== undefined
+            ? (Number(weekColBG.khsxBepGa) || 0)
+            : (Number(weekColBG.khsxNgay) || 0);
           sl = Number(weekColBG.sanLuongBepGa) || 0;
         } else if (!hasBase) {
           if (wNum >= 45 && wNum <= 48) { kh = 650; sl = Math.round(kh * (u.nsldActual / 100)); }
@@ -2077,32 +2089,42 @@ export function getWeeklyExecutiveSummaryData(
       }
 
       if (u.unitKey === 'RMA') {
-        let rmaSl = weekColBG ? (Number(weekColBG.sanLuongRma) || 0) : (u.actualOutput || parseVNNumber(u.actualOutputLabel));
+        const rmaSlRaw = weekColBG ? (Number(weekColBG.sanLuongRma) || 0) : (u.actualOutput || parseVNNumber(u.actualOutputLabel));
         const cRma = weekColBG ? (Number(weekColBG.congRma) || 0) : 0;
         const dmRMA = cRma > 0 ? Number((cRma * 9.03).toFixed(1)) : 0;
-        const rmaKh = parseVNNumber(u.khsxLabel);
+        const rmaKhRaw = weekColBG
+          ? (weekColBG.khsxRma !== undefined ? (Number(weekColBG.khsxRma) || 0) : 0)
+          : parseVNNumber(u.khsxLabel);
+
+        // Khi lấy từ ma trận (sản phẩm quy đổi), chia cho 6.02 để ra sản phẩm thực tế cho 2 ô KHSX RMA & Thực hiện RMA
+        const rmaSl = weekColBG ? convertRmaToActual(rmaSlRaw) : rmaSlRaw;
+        const rmaKh = weekColBG ? convertRmaToActual(rmaKhRaw) : rmaKhRaw;
 
         let nsldRMA = 0;
-        if (dmRMA > 0 && rmaSl > 0) {
-          nsldRMA = Number(((rmaSl / dmRMA) * 100).toFixed(1));
-        } else if (rmaSl > 0) {
+        if (dmRMA > 0 && rmaSlRaw > 0) {
+          nsldRMA = Number(((rmaSlRaw / dmRMA) * 100).toFixed(1));
+        } else if (rmaSlRaw > 0) {
           nsldRMA = 100.0;
         }
 
-        if (rmaSl > 0 || cRma > 0) {
-          const completionRate = rmaKh > 0 ? Number(((rmaSl / rmaKh) * 100).toFixed(1)) : 100;
+        if (rmaSlRaw > 0 || cRma > 0 || rmaKhRaw > 0) {
+          const completionRate = rmaKhRaw > 0 ? Number(((rmaSlRaw / rmaKhRaw) * 100).toFixed(1)) : (rmaSlRaw > 0 ? 100 : 0);
           return {
             ...u,
-            khsxLabel: rmaKh > 0 ? `${formatVNNumber(rmaKh)} SP` : '0 SP',
+            khsxLabel: `${formatVNNumber(rmaKh)} SP`,
             actualOutputLabel: `${formatVNNumber(rmaSl)} SP`,
             actualOutput: rmaSl,
             completionRate,
-            completionNote: rmaKh > 0 ? `Đạt ${completionRate}% KHSX RMA` : `Sản lượng RMA: ${formatVNNumber(rmaSl)} SP`,
+            completionNote: rmaKhRaw > 0 ? `Đạt ${completionRate}% KHSX RMA` : `Sản lượng RMA: ${formatVNNumber(rmaSl)} SP`,
             nsldActual: nsldRMA,
-            nsldDeltaNote: nsldRMA >= 100 ? (nsldRMA > 100 ? `Vượt mục tiêu 100% (${nsldRMA}%)` : 'Đạt mục tiêu 100%') : `Chưa đạt mục tiêu 100% (${nsldRMA}%)`,
+            nsldDeltaNote: (rmaSlRaw > 0 || cRma > 0)
+              ? (nsldRMA >= 100 ? (nsldRMA > 100 ? `Vượt mục tiêu 100% (${nsldRMA}%)` : 'Đạt mục tiêu 100%') : `Chưa đạt mục tiêu 100% (${nsldRMA}%)`)
+              : 'Chưa phát sinh sản lượng',
             attendanceActual: (weekColBG && weekColBG.tiLeDiLam > 0 ? Number(weekColBG.tiLeDiLam.toFixed(1)) : (u.attendanceActual || 95.0)),
             bomNote: 'Không phát sinh linh kiện ngoài BOM',
-            actionItem: `Hoàn thành sản lượng RMA ${formatVNNumber(rmaSl)} SP (NSLĐ RMA: ${nsldRMA}%).`,
+            actionItem: rmaSl > 0
+              ? `Hoàn thành sản lượng RMA ${formatVNNumber(rmaSl)} SP (NSLĐ RMA: ${nsldRMA}%).`
+              : `KHSX RMA ${formatVNNumber(rmaKh)} SP đang chờ thực hiện.`,
           };
         } else {
           return {
@@ -2134,9 +2156,11 @@ export function getWeeklyExecutiveSummaryData(
     const roAct = roUnit?.actualOutput ?? parseVNNumber(roUnit?.actualOutputLabel);
     const bgAct = bgUnit?.actualOutput ?? parseVNNumber(bgUnit?.actualOutputLabel);
     const rmaAct = rmaUnit?.actualOutput ?? parseVNNumber(rmaUnit?.actualOutputLabel);
+    const rmaActConverted = weekColBG ? (Number(weekColBG.sanLuongRma) || 0) : rmaAct;
 
     const totalKh = roKh + bgKh + (rmaKh > 0 ? rmaKh : 0);
     const totalAct = roAct + bgAct + rmaAct;
+    const totalActForNsld = roAct + bgAct + rmaActConverted;
     const totalRate = totalKh > 0 ? Number(((totalAct / totalKh) * 100).toFixed(1)) : (totalAct > 0 ? 100 : 0);
 
     const roNsld = roUnit?.nsldActual || 0;
@@ -2145,7 +2169,7 @@ export function getWeeklyExecutiveSummaryData(
     let pxlrNsld = 0;
     if (weekColRO || weekColBG) {
       const totalDm = (Number(weekColRO?.dinhMucSlTheoNs) || 0) + (Number(weekColBG?.dinhMucSlTheoNs) || 0);
-      pxlrNsld = totalDm > 0 ? Number(((totalAct / totalDm) * 100).toFixed(1)) : calculateAbsolutePXLR(roNsld, bgNsld, 'weekly');
+      pxlrNsld = totalDm > 0 ? Number(((totalActForNsld / totalDm) * 100).toFixed(1)) : calculateAbsolutePXLR(roNsld, bgNsld, 'weekly');
     } else if (s2ItemPXLR && s2ItemPXLR.value > 0) {
       pxlrNsld = Number(s2ItemPXLR.value.toFixed(1));
     } else {
@@ -2328,10 +2352,33 @@ export function getMonthlyExecutiveSummaryData(
   const pxlrActSum = roActSum + bgActSum + rmaActSum;
   const pxlrCostSum = roCostSum + bgCostSum;
 
-  const roRate = roKhSum > 0 ? Number(((roActSum / roKhSum) * 100).toFixed(1)) : 100;
-  const bgRate = bgKhSum > 0 ? Number(((bgActSum / bgKhSum) * 100).toFixed(1)) : 100;
-  const rmaRate = rmaKhSum > 0 ? Number(((rmaActSum / rmaKhSum) * 100).toFixed(1)) : 0;
-  const pxlrRate = pxlrKhSum > 0 ? Number(((pxlrActSum / pxlrKhSum) * 100).toFixed(1)) : 100;
+  const roRate = roKhSum > 0 ? Number(((roActSum / roKhSum) * 100).toFixed(1)) : (roActSum > 0 ? 100 : 0);
+  const bgRate = bgKhSum > 0 ? Number(((bgActSum / bgKhSum) * 100).toFixed(1)) : (bgActSum > 0 ? 100 : 0);
+  const rmaRate = rmaKhSum > 0 ? Number(((rmaActSum / rmaKhSum) * 100).toFixed(1)) : (rmaActSum > 0 ? 100 : 0);
+  const pxlrRate = pxlrKhSum > 0 ? Number(((pxlrActSum / pxlrKhSum) * 100).toFixed(1)) : (pxlrActSum > 0 ? 100 : 0);
+
+  // Tính NSLĐ tháng cho RMA từ ma trận tháng hoặc trung bình các tuần có phát sinh RMA
+  const mNum = parseInt(monthKey.replace(/\D/g, ''), 10);
+  let rmaNsld = 0;
+  if (!isNaN(mNum) && mNum >= 1 && mNum <= 12) {
+    const matBGMonth = StorageService.getMatrixBGForMonth(2026, mNum - 1) || [];
+    const monthTotalBG = matBGMonth.find(c => c.isMonthlyTotal);
+    if (monthTotalBG && (Number(monthTotalBG.congRma) > 0 || Number(monthTotalBG.sanLuongRma) > 0)) {
+      const dmRmaMonth = Number(monthTotalBG.congRma || 0) * 9.03;
+      const slRmaMonth = Number(monthTotalBG.sanLuongRma || 0);
+      rmaNsld = dmRmaMonth > 0 ? Number(((slRmaMonth / dmRmaMonth) * 100).toFixed(1)) : (slRmaMonth > 0 ? 100.0 : 0);
+    }
+  }
+  if (rmaNsld === 0) {
+    const activeRmaWeeks = weekResults
+      .map(wr => wr.units.find(u => u.unitKey === 'RMA'))
+      .filter((u): u is UnitExecutiveSummary => !!u && u.nsldActual > 0);
+    if (activeRmaWeeks.length > 0) {
+      rmaNsld = Number((activeRmaWeeks.reduce((s, u) => s + u.nsldActual, 0) / activeRmaWeeks.length).toFixed(1));
+    } else if (rmaActSum > 0) {
+      rmaNsld = 100.0;
+    }
+  }
 
   const baseMonth = BASE_MONTHLY_SUMMARY[monthKey];
   const isUrgent = pxlrCostSum > 5000000;
@@ -2411,16 +2458,18 @@ export function getMonthlyExecutiveSummaryData(
         actualOutputLabel: rmaActSum > 0 ? `${formatVNNumber(rmaActSum)} SP` : '0 SP',
         actualOutput: rmaActSum,
         completionRate: rmaRate,
-        completionNote: rmaKhSum > 0 ? `Đạt ${rmaRate}% KHSX RMA` : 'Không có KHSX RMA',
-        nsldActual: rmaKhSum > 0 ? 100.0 : 0,
+        completionNote: rmaKhSum > 0 ? `Đạt ${rmaRate}% KHSX RMA` : (rmaActSum > 0 ? `Sản lượng RMA: ${formatVNNumber(rmaActSum)} SP` : 'Không có KHSX RMA'),
+        nsldActual: rmaNsld,
         nsldTarget: 100.0,
-        nsldDeltaNote: rmaKhSum > 0 ? 'Đạt mục tiêu 100%' : 'Không phát sinh KHSX',
+        nsldDeltaNote: (rmaActSum > 0 || rmaNsld > 0)
+          ? (rmaNsld >= 100 ? `Đạt mục tiêu 100% (${rmaNsld}%)` : `Chưa đạt mục tiêu 100% (${rmaNsld}%)`)
+          : 'Không phát sinh KHSX',
         attendanceActual: rmaAttAvg,
         attendanceTarget: 95.0,
         defectCostActual: 0,
         defectCostTarget: 0,
         bomNote: 'Không phát sinh linh kiện ngoài BOM',
-        actionItem: rmaKhSum > 0 ? `Tập trung trả nợ hàng bảo hành ${monthKey}.` : 'Không phát sinh sản xuất RMA ngoài kế hoạch.',
+        actionItem: (rmaKhSum > 0 || rmaActSum > 0) ? `Tập trung trả nợ hàng bảo hành ${monthKey} (${formatVNNumber(rmaActSum)} SP).` : 'Không phát sinh sản xuất RMA ngoài kế hoạch.',
       },
     ]
   };
@@ -2479,26 +2528,45 @@ export function getDailyExecutiveSummaryData(
   const safeDaily = activeSlide2.dailyRecords || [];
   const matchedDaily = safeDaily.find(r => r.date === dateStr || r.dayLabel === dateStr || (formattedDayLabel && r.dayLabel === formattedDayLabel));
 
-  const khsxRO = Number(colRO?.khsxNgay) || Number(dcro?.khsxNgay) || 720;
-  const khsxBG = Number(colBG?.khsxNgay) || Number(dcbg?.khsxNgay) || 720;
-  const khsxPXLR = khsxRO + khsxBG;
+  const hasMatBG = !!colBG;
+  const hasMatRO = !!colRO;
+
+  const khsxRO = hasMatRO ? (Number(colRO?.khsxNgay) || 0) : (dcro ? (Number(dcro.khsxNgay) || 0) : 720);
+  const khsxBG = hasMatBG
+    ? (colBG?.khsxBepGa !== undefined ? (Number(colBG.khsxBepGa) || 0) : (Number(colBG?.khsxNgay) || 0))
+    : (dcbg ? (dcbg.khsxBepGa !== undefined ? (Number(dcbg.khsxBepGa) || 0) : (Number(dcbg.khsxNgay) || 0)) : 720);
+  const khsxRMARaw = hasMatBG
+    ? (colBG?.khsxRma !== undefined ? (Number(colBG.khsxRma) || 0) : 0)
+    : (dcbg?.khsxRma !== undefined ? (Number(dcbg.khsxRma) || 0) : 0);
+  const khsxRMA = convertRmaToActual(khsxRMARaw);
+  const khsxPXLR = khsxRO + khsxBG + khsxRMA;
 
   const slRO = Number(colRO?.sanLuongLineChinh) || Number(dcro?.sanLuongLineChinh) || Number(dcro?.tongSanLuongQuyDoi) || 0;
-  const slBG = Number(colBG?.tongSanLuongQuyDoi) || (Number(colBG?.sanLuongBepGa || 0) + Number(colBG?.sanLuongRma || 0)) || Number(dcbg?.tongSanLuongQuyDoi) || 0;
-  const slPXLR = slRO + slBG;
+  const slBG = hasMatBG ? (Number(colBG?.sanLuongBepGa) || 0) : (Number(dcbg?.sanLuongBepGa) || 0);
+  const slRMARaw = hasMatBG ? (Number(colBG?.sanLuongRma) || 0) : (Number(dcbg?.sanLuongRma) || 0);
+  const slRMA = convertRmaToActual(slRMARaw);
+  const slPXLR = slRO + slBG + slRMA;
+  const slPXLRForNsld = slRO + slBG + slRMARaw;
 
-  const completionRO = khsxRO > 0 ? Number(((slRO / khsxRO) * 100).toFixed(1)) : 0;
-  const completionBG = khsxBG > 0 ? Number(((slBG / khsxBG) * 100).toFixed(1)) : 0;
-  const completionPXLR = khsxPXLR > 0 ? Number(((slPXLR / khsxPXLR) * 100).toFixed(1)) : 0;
+  const completionRO = khsxRO > 0 ? Number(((slRO / khsxRO) * 100).toFixed(1)) : (slRO > 0 ? 100 : 0);
+  const completionBG = khsxBG > 0 ? Number(((slBG / khsxBG) * 100).toFixed(1)) : (slBG > 0 ? 100 : 0);
+  const completionRMA = khsxRMARaw > 0 ? Number(((slRMARaw / khsxRMARaw) * 100).toFixed(1)) : (slRMARaw > 0 ? 100 : 0);
+  const completionPXLR = khsxPXLR > 0 ? Number(((slPXLR / khsxPXLR) * 100).toFixed(1)) : (slPXLR > 0 ? 100 : 0);
 
-  const nsldRO = Number(colRO?.nsldTheoNgay) || (colRO?.dinhMucSlTheoNs && colRO.dinhMucSlTheoNs > 0 ? Number(((slRO / colRO.dinhMucSlTheoNs) * 100).toFixed(1)) : 0) || Number(dcro?.nsldTheoNgay) || 100;
-  const nsldBG = Number(colBG?.nsldTheoNgay) || (colBG?.dinhMucSlTheoNs && colBG.dinhMucSlTheoNs > 0 ? Number(((slBG / colBG.dinhMucSlTheoNs) * 100).toFixed(1)) : 0) || Number(dcbg?.nsldTheoNgay) || 100;
-  const totalDinhMuc = (Number(colRO?.dinhMucSlTheoNs) || 540) + (Number(colBG?.dinhMucSlTheoNs) || 480);
-  const nsldPXLR = totalDinhMuc > 0 ? Number(((slPXLR / totalDinhMuc) * 100).toFixed(1)) : 100;
+  const congBG = (Number(colBG?.congBepGa ?? dcbg?.congBepGa ?? 0)) + (Number(colBG?.congThoiVu ?? dcbg?.congThoiVu ?? 0));
+  const dmBG = congBG > 0 ? Number((congBG * 9.03).toFixed(1)) : 0;
+  const congRma = Number(colBG?.congRma ?? dcbg?.congRma ?? 0);
+  const dmRMA = congRma > 0 ? Number((congRma * 9.03).toFixed(1)) : 0;
 
-  const attRO = Number(colRO?.tiLeDiLam) || Number(dcro?.tiLeDiLam) || 98.2;
-  const attBG = Number(colBG?.tiLeDiLam) || Number(dcbg?.tiLeDiLam) || 98.0;
-  const attPXLR = Number(((attRO + attBG) / 2).toFixed(1));
+  const nsldRO = Number(colRO?.nsldTheoNgay) || (colRO?.dinhMucSlTheoNs && colRO.dinhMucSlTheoNs > 0 ? Number(((slRO / colRO.dinhMucSlTheoNs) * 100).toFixed(1)) : 0) || Number(dcro?.nsldTheoNgay) || 0;
+  const nsldBG = dmBG > 0 ? Number(((slBG / dmBG) * 100).toFixed(1)) : (Number(colBG?.nsldTheoNgay) || Number(dcbg?.nsldTheoNgay) || 0);
+  const nsldRMA = dmRMA > 0 && slRMARaw > 0 ? Number(((slRMARaw / dmRMA) * 100).toFixed(1)) : (slRMARaw > 0 ? 100.0 : 0);
+  const totalDinhMuc = (Number(colRO?.dinhMucSlTheoNs) || Number(dcro?.dinhMucSlTheoNs) || 0) + (Number(colBG?.dinhMucSlTheoNs) || Number(dcbg?.dinhMucSlTheoNs) || 0);
+  const nsldPXLR = totalDinhMuc > 0 ? Number(((slPXLRForNsld / totalDinhMuc) * 100).toFixed(1)) : 0;
+
+  const attRO = Number(colRO?.tiLeDiLam) || Number(dcro?.tiLeDiLam) || 0;
+  const attBG = Number(colBG?.tiLeDiLam) || Number(dcbg?.tiLeDiLam) || 0;
+  const attPXLR = (attRO > 0 && attBG > 0) ? Number(((attRO + attBG) / 2).toFixed(1)) : (attRO || attBG);
 
   const errRO = matchedDaily?.ro?.totalLoi4M ?? (colRO?.tiLeLoiThaoTac ? Number(colRO.tiLeLoiThaoTac) : (dcro?.tiLeLoiThaoTac ? Number(dcro.tiLeLoiThaoTac) : (activeSlide2.ro?.benchmarkDmLoi || 2.90)));
   const errBG = matchedDaily?.bg?.totalLoi4M ?? (colBG?.tiLeLoiThaoTac ? Number(colBG.tiLeLoiThaoTac) : (dcbg?.tiLeLoiThaoTac ? Number(dcbg.tiLeLoiThaoTac) : (activeSlide2.bg?.benchmarkDmLoi || 5.20)));
@@ -2523,7 +2591,7 @@ export function getDailyExecutiveSummaryData(
         actualOutputLabel: `${slPXLR.toLocaleString()} SP`,
         actualOutput: slPXLR,
         completionRate: completionPXLR,
-        completionNote: completionPXLR >= 100 ? `Đạt ${completionPXLR}% KHSX` : `Đạt ${completionPXLR}% KHSX`,
+        completionNote: khsxPXLR > 0 ? `Đạt ${completionPXLR}% KHSX` : (slPXLR > 0 ? `Thực hiện ${slPXLR.toLocaleString()} SP` : 'Chưa có KHSX'),
         nsldActual: nsldPXLR,
         nsldTarget: activeNorms.nsldTarget.pxlr,
         nsldDeltaNote: nsldPXLR >= activeNorms.nsldTarget.pxlr ? 'Đạt mục tiêu' : 'Dưới mục tiêu',
@@ -2543,7 +2611,7 @@ export function getDailyExecutiveSummaryData(
         actualOutputLabel: `${slRO.toLocaleString()} SP`,
         actualOutput: slRO,
         completionRate: completionRO,
-        completionNote: completionRO >= 100 ? `Đạt ${completionRO}% KHSX` : `Đạt ${completionRO}% KHSX`,
+        completionNote: khsxRO > 0 ? `Đạt ${completionRO}% KHSX RO` : (slRO > 0 ? `Thực hiện ${slRO.toLocaleString()} SP` : 'Không có KHSX'),
         nsldActual: nsldRO,
         nsldTarget: activeNorms.nsldTarget.ro,
         nsldDeltaNote: nsldRO >= activeNorms.nsldTarget.ro ? 'Đạt mục tiêu' : 'Dưới mục tiêu',
@@ -2563,7 +2631,7 @@ export function getDailyExecutiveSummaryData(
         actualOutputLabel: `${slBG.toLocaleString()} SP`,
         actualOutput: slBG,
         completionRate: completionBG,
-        completionNote: completionBG >= 100 ? `Đạt ${completionBG}% KHSX` : `Đạt ${completionBG}% KHSX`,
+        completionNote: khsxBG > 0 ? `Đạt ${completionBG}% KHSX BG` : (slBG > 0 ? `Thực hiện ${slBG.toLocaleString()} SP` : 'Không có KHSX'),
         nsldActual: nsldBG,
         nsldTarget: activeNorms.nsldTarget.bg,
         nsldDeltaNote: nsldBG >= activeNorms.nsldTarget.bg ? 'Đạt mục tiêu' : 'Dưới mục tiêu',
@@ -2579,18 +2647,20 @@ export function getDailyExecutiveSummaryData(
         id: `exec-rma-day-${dateStr}`,
         unitKey: 'RMA',
         unitName: `Tổ Sửa Chữa / Bảo Hành RMA (Ngày ${dateStr})`,
-        khsxLabel: '0 SP',
-        actualOutputLabel: '0 SP',
-        actualOutput: 0,
-        completionRate: 0,
-        completionNote: 'Không phát sinh',
-        nsldActual: 0,
+        khsxLabel: `${formatVNNumber(khsxRMA)} SP`,
+        actualOutputLabel: `${formatVNNumber(slRMA)} SP`,
+        actualOutput: slRMA,
+        completionRate: completionRMA,
+        completionNote: khsxRMARaw > 0 ? `Đạt ${completionRMA}% KHSX RMA` : (slRMARaw > 0 ? `Sản lượng RMA: ${formatVNNumber(slRMA)} SP` : 'Không có KHSX RMA'),
+        nsldActual: nsldRMA,
         nsldTarget: 100.0,
-        nsldDeltaNote: 'Không phát sinh',
-        attendanceActual: 98.0,
+        nsldDeltaNote: (slRMARaw > 0 || congRma > 0)
+          ? (nsldRMA >= 100 ? 'Đạt mục tiêu' : `Dưới mục tiêu (${nsldRMA}%)`)
+          : 'Không phát sinh',
+        attendanceActual: (slRMARaw > 0 || congRma > 0 || khsxRMARaw > 0) ? attBG : 0,
         attendanceTarget: 95.0,
-        bomNote: 'Không phát sinh sản xuất',
-        actionItem: 'Duy trì công tác bảo hành.',
+        bomNote: (slRMARaw > 0 || congRma > 0 || khsxRMARaw > 0) ? 'Không phát sinh linh kiện ngoài BOM' : 'Không phát sinh sản xuất',
+        actionItem: (slRMARaw > 0 || khsxRMARaw > 0) ? `Hoàn thành RMA ngày ${dateStr}: ${formatVNNumber(slRMA)} / ${formatVNNumber(khsxRMA)} SP.` : 'Duy trì công tác bảo hành.',
       },
     ],
   };
