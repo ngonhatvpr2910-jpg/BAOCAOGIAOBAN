@@ -610,23 +610,61 @@ export const StorageService = {
   exportFullBackup() {
     const payload: Record<string, any> = {
       exportDate: new Date().toISOString(),
-      version: '2.0.0',
+      version: '3.0.0',
+      source: 'PXLR_FULL_SYSTEM',
     };
     try {
-      Object.entries(STORAGE_KEYS).forEach(([name, key]) => {
-        const val = localStorage.getItem(key);
-        if (val !== null) {
-          try {
-            payload[name] = JSON.parse(val);
-          } catch {
-            payload[name] = val;
-          }
+      // 1. Xuất đầy đủ dữ liệu hiệu lực của tất cả các module qua getters
+      // (Đảm bảo không bỏ sót dữ liệu ngay cả khi người dùng chưa bấm lưu thủ công từng mục)
+      payload.DCBG = this.getDCBGRecords();
+      payload.DCRO = this.getDCRORecords();
+      payload.ALERTS = this.getAlerts();
+      payload.THRESHOLDS = this.getThresholds();
+      payload.CURRENT_USER = this.getCurrentUser();
+      payload.MONTHLY_HISTORY = this.getMonthlyHistory();
+      payload.WEEKLY_DCBG = this.getWeeklyDCBG();
+      payload.MONTHLY_NSLD_DCBG = this.getMonthlyNSLDDCBG();
+      payload.DAILY_NSLD_RMA = this.getDailyNSLDRMA();
+      payload.WEEK_LABEL_MODE = this.getWeekLabelMode();
+      payload.SLIDE1_NSLD = this.getSlide1NSLD();
+      payload.SLIDE2_QUALITY = this.getSlide2Quality();
+      payload.SLIDE3_DEFECT_COST = this.getSlide3DefectCost();
+      payload.SLIDE4_PRODUCTION_TARGET = this.getSlide4ProductionTarget();
+      payload.SLIDE5_PRODUCTION_PLAN = this.getSlide5ProductionPlan();
+      payload.SLIDE6_TASK_PLAN = this.getSlide6TaskPlan();
+      payload.GLOBAL_NORMS = this.getGlobalNorms();
+      payload.LOCKED_MONTHS = this.getLockedMonths();
+
+      try {
+        const cutoffsRaw = localStorage.getItem(STORAGE_KEYS.CUSTOM_WEEK_CUTOFFS);
+        payload.CUSTOM_WEEK_CUTOFFS = cutoffsRaw ? JSON.parse(cutoffsRaw) : {};
+      } catch {
+        payload.CUSTOM_WEEK_CUTOFFS = {};
+      }
+
+      // 2. Xuất đầy đủ toàn bộ Ma trận RO & BG từ Tháng 6 -> Tháng 12 năm 2026
+      const defaultMonths = [5, 6, 7, 8, 9, 10, 11]; // T6 -> T12 (0-indexed)
+      defaultMonths.forEach((mIdx) => {
+        const mNum = mIdx + 1;
+        const roKey = `${STORAGE_KEYS.MATRIX_RO}_2026_${mNum}`;
+        const bgKey = `${STORAGE_KEYS.MATRIX_BG}_2026_${mNum}`;
+        payload[roKey] = this.getMatrixROForMonth(2026, mIdx);
+        payload[bgKey] = this.getMatrixBGForMonth(2026, mIdx);
+        payload[`${roKey}_migrated_v2`] = '1';
+        payload[`${bgKey}_migrated_v2`] = '1';
+        if (mIdx === 9) {
+          payload[`${roKey}_w44_seeded_v1`] = '1';
         }
       });
 
+      // Legacy June alias keys
+      payload.MATRIX_RO = payload[`${STORAGE_KEYS.MATRIX_RO}_2026_6`];
+      payload.MATRIX_BG = payload[`${STORAGE_KEYS.MATRIX_BG}_2026_6`];
+
+      // 3. Quét thêm mọi key pxlr_* khác đang có trong localStorage (nếu có tháng/năm tùy chỉnh khác)
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('pxlr_') && !Object.values(STORAGE_KEYS).includes(k)) {
+        if (k && k.startsWith('pxlr_') && payload[k] === undefined && !Object.values(STORAGE_KEYS).includes(k)) {
           const val = localStorage.getItem(k);
           if (val !== null) {
             try {
@@ -643,9 +681,30 @@ export const StorageService = {
     return payload;
   },
 
+  getBackupStats() {
+    const dcbg = this.getDCBGRecords();
+    const dcro = this.getDCRORecords();
+    const s2 = this.getSlide2Quality();
+    const s3 = this.getSlide3DefectCost();
+    const matrixKeys = [5, 6, 7, 8, 9, 10, 11];
+    return {
+      dcbgCount: dcbg.length,
+      dcroCount: dcro.length,
+      matrixMonthsCount: matrixKeys.length,
+      qualityDailyCount: s2.dailyRecords?.length || 0,
+      defectItemsCount: (s3.itemsRO?.length || 0) + (s3.itemsBG?.length || 0),
+      slidesCount: 6,
+    };
+  },
+
   importBackup(backupData: any): boolean {
     try {
       if (!backupData || typeof backupData !== 'object') return false;
+
+      // Xác thực sơ bộ tệp backup hợp lệ của hệ thống PXLR
+      const hasKnownField = Object.keys(STORAGE_KEYS).some((name) => backupData[name] !== undefined) ||
+        Object.keys(backupData).some((k) => k.startsWith('pxlr_'));
+      if (!hasKnownField) return false;
 
       Object.entries(STORAGE_KEYS).forEach(([name, key]) => {
         if (backupData[name] !== undefined) {
@@ -654,11 +713,17 @@ export const StorageService = {
       });
 
       Object.entries(backupData).forEach(([k, val]) => {
-        if (k.startsWith('pxlr_')) {
+        if (k.startsWith('pxlr_') && val !== undefined) {
+          // Bảo vệ chống ghi đè giá trị lỗi '1' vào key ma trận
+          if (/^pxlr_matrix_(ro|bg)_v1_\d{4}_\d{1,2}$/.test(k) && (val === '1' || val === 1)) {
+            return;
+          }
           localStorage.setItem(k, typeof val === 'string' ? val : JSON.stringify(val));
-          if (k.startsWith('pxlr_matrix_ro_v1_')) {
+          if (/^pxlr_matrix_ro_v1_\d{4}_\d{1,2}$/.test(k)) {
             localStorage.setItem(`${k}_migrated_v2`, '1');
             localStorage.setItem(`${k}_w44_seeded_v1`, '1');
+          } else if (/^pxlr_matrix_bg_v1_\d{4}_\d{1,2}$/.test(k)) {
+            localStorage.setItem(`${k}_migrated_v2`, '1');
           }
         }
       });
