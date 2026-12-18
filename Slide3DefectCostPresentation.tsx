@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { SlideDefectCostData, DamagedItemRecord, SlideBarItem } from './types';
 import { exportDefectCostTemplate } from './excelDefectService';
 import {
@@ -123,7 +123,7 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
   const activeMonthlyData = useMemo(() => {
     const list = monthlyData.filter(m => {
       const num = parseInt(m.label.replace(/\D/g, ''), 10);
-      if (num > 11 && (Number(m.value) || 0) <= 0) return false;
+      if (num > Math.max(11, initialPeriod.monthNum) && (Number(m.value) || 0) <= 0) return false;
       return true;
     }).map(m => {
       if (m.label === 'Tháng 10') {
@@ -135,7 +135,7 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
       return m;
     });
     return list.slice(-5);
-  }, [monthlyData]);
+  }, [monthlyData, initialPeriod.monthNum, data.itemsRO, data.itemsBG]);
 
   const totalWeeks = weeklyData.length;
   const maxStartIndex = Math.max(0, totalWeeks - weeksToShow);
@@ -212,17 +212,54 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
     }
   }, [totalWeeks, latestWeekIndex, maxStartIndex, weeksToShow, propSelectedWeek, initialPeriod.weekKey, weeklyData]);
 
-  // Nhảy nhanh về tuần mới nhất / hiện tại (W39)
+  // Cuộn thanh trượt trực tiếp đến tuần bất kỳ (không làm rớt trạng thái nếu tuần nằm ngoài weeklyData)
+  const scrollToWeek = (weekLabel: string) => {
+    const idx = weeklyData.findIndex(w => isSameWeek(w.label, weekLabel));
+    const resolvedLabel = idx >= 0 ? weeklyData[idx].label : weekLabel;
+    setSelectedWeekLabel(resolvedLabel);
+    setSelectionMode('week');
+    setFilterByPeriod(true);
+    setAnalysisFilterWeek('all');
+    if (idx >= 0 && !showAllWeeks) {
+      if (idx < weekStartIndex || idx >= weekStartIndex + weeksToShow) {
+        const newStart = Math.max(0, Math.min(idx - Math.floor(weeksToShow / 2), maxStartIndex));
+        setWeekStartIndex(newStart);
+      }
+    }
+  };
+
+  // Chọn tuần và đồng bộ ngược lên Báo cáo tổng thể + các slide khác
+  const handleSelectWeekSync = (weekLabel: string) => {
+    const idx = weeklyData.findIndex(w => isSameWeek(w.label, weekLabel));
+    const resolvedLabel = idx >= 0 ? weeklyData[idx].label : weekLabel;
+    scrollToWeek(resolvedLabel);
+    onWeekChange?.(resolvedLabel);
+    onTimeFrameChange?.('week');
+  };
+
+  // Chọn tháng và đồng bộ ngược lên Báo cáo tổng thể + các slide khác
+  const handleSelectMonthSync = (monthLabel: string) => {
+    setSelectedMonthLabel(monthLabel);
+    setSelectionMode('month');
+    setFilterByPeriod(true);
+    setAnalysisFilterWeek('all');
+    onMonthChange?.(monthLabel);
+    onTimeFrameChange?.('month');
+  };
+
+  // Nhảy nhanh về tuần hiện tại theo lịch điều hành (hoặc tuần mới nhất)
   const jumpToLatest = () => {
     setShowAllWeeks(false);
-    if (latestWeekIndex >= 0) {
-      const targetStart = Math.max(0, Math.min(latestWeekIndex - weeksToShow + 1, maxStartIndex));
+    const targetW = initialPeriod.weekKey || latestWeekWithData;
+    const idx = weeklyData.findIndex(w => isSameWeek(w.label, targetW));
+    const resolvedIdx = idx >= 0 ? idx : latestWeekIndex;
+    if (resolvedIdx >= 0) {
+      const targetStart = Math.max(0, Math.min(resolvedIdx - weeksToShow + 1, maxStartIndex));
       setWeekStartIndex(targetStart);
-      setSelectedWeekLabel(latestWeekWithData);
-      setSelectionMode('week');
     } else {
       setWeekStartIndex(maxStartIndex);
     }
+    handleSelectWeekSync(targetW);
   };
 
   // Nhảy nhanh về các tuần quá khứ (W32)
@@ -230,47 +267,80 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
     setShowAllWeeks(false);
     setWeekStartIndex(0);
     if (weeklyData.length > 0) {
-      setSelectedWeekLabel(weeklyData[0].label);
-      setSelectionMode('week');
+      handleSelectWeekSync(weeklyData[0].label);
     }
   };
 
-  // Cuộn thanh trượt trực tiếp đến tuần bất kỳ
-  const scrollToWeek = (weekLabel: string) => {
-    const idx = weeklyData.findIndex(w => isSameWeek(w.label, weekLabel));
-    if (idx >= 0) {
-      setSelectedWeekLabel(weeklyData[idx].label);
-      setSelectionMode('week');
-      if (!showAllWeeks) {
-        if (idx < weekStartIndex || idx >= weekStartIndex + weeksToShow) {
-          const newStart = Math.max(0, Math.min(idx - Math.floor(weeksToShow / 2), maxStartIndex));
-          setWeekStartIndex(newStart);
-        }
+  // Đồng bộ với các props điều khiển từ bên ngoài (Báo cáo tổng thể / PowerPoint slides)
+  const prevPropWeekRef = useRef<string | undefined>(propSelectedWeek);
+  const prevPropMonthRef = useRef<string | undefined>(propSelectedMonth);
+  const prevPropTimeFrameRef = useRef<'both' | 'week' | 'month' | undefined>(propTimeFrame);
+
+  useEffect(() => {
+    if (propSelectedWeek && propSelectedWeek !== prevPropWeekRef.current) {
+      prevPropWeekRef.current = propSelectedWeek;
+      const idx = weeklyData.findIndex(w => isSameWeek(w.label, propSelectedWeek));
+      const resolvedLabel = idx >= 0 ? weeklyData[idx].label : propSelectedWeek;
+      setSelectedWeekLabel(resolvedLabel);
+      setFilterByPeriod(true);
+      setAnalysisFilterWeek('all');
+      if (propTimeFrame !== 'month') {
+        setSelectionMode('week');
+      }
+      if (idx >= 0 && !showAllWeeks) {
+        const targetStart = Math.max(0, Math.min(idx - weeksToShow + 1, maxStartIndex));
+        setWeekStartIndex(targetStart);
       }
     }
-  };
-
-  // Đồng bộ với các props điều khiển từ bên ngoài (PowerPoint slides hoặc Executive Summary)
-  useEffect(() => {
-    if (propSelectedWeek && propSelectedWeek !== selectedWeekLabel) {
-      scrollToWeek(propSelectedWeek);
-    }
-  }, [propSelectedWeek]);
+  }, [propSelectedWeek, propTimeFrame, weeklyData, weeksToShow, maxStartIndex, showAllWeeks]);
 
   useEffect(() => {
-    if (propSelectedMonth && propSelectedMonth !== selectedMonthLabel) {
+    if (propSelectedMonth && propSelectedMonth !== prevPropMonthRef.current) {
+      prevPropMonthRef.current = propSelectedMonth;
       setSelectedMonthLabel(propSelectedMonth);
+      if (propTimeFrame === 'month') {
+        setFilterByPeriod(true);
+        setAnalysisFilterWeek('all');
+      }
     }
-  }, [propSelectedMonth]);
+  }, [propSelectedMonth, propTimeFrame]);
 
   useEffect(() => {
-    if (propTimeFrame) {
+    if (propTimeFrame && propTimeFrame !== prevPropTimeFrameRef.current) {
+      prevPropTimeFrameRef.current = propTimeFrame;
       if (propTimeFrame === 'week' || propTimeFrame === 'month') {
         setSelectionMode(propTimeFrame);
         setActiveChartTab(propTimeFrame);
+        setFilterByPeriod(true);
       }
     }
   }, [propTimeFrame]);
+
+  // Refs cho thanh cuộn ngang gọn 1 dòng (không gây cuộn dọc toàn trang)
+  const bannerScrollRef = useRef<HTMLDivElement>(null);
+  const milestoneScrollRef = useRef<HTMLDivElement>(null);
+
+  const scrollContainerBy = (ref: React.RefObject<HTMLDivElement | null>, delta: number) => {
+    ref.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const centerActivePill = (container: HTMLDivElement | null) => {
+      if (!container) return;
+      const activeEl = container.querySelector<HTMLElement>('[data-active-pill="true"]');
+      if (!activeEl) return;
+      const containerLeft = container.getBoundingClientRect().left;
+      const elLeft = activeEl.getBoundingClientRect().left;
+      const offset = elLeft - containerLeft - (container.clientWidth / 2) + (activeEl.clientWidth / 2);
+      container.scrollBy({ left: offset, behavior: 'smooth' });
+    };
+
+    const timer = window.setTimeout(() => {
+      centerActivePill(bannerScrollRef.current);
+      centerActivePill(milestoneScrollRef.current);
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [selectedWeekLabel, selectedMonthLabel, selectionMode, filterByPeriod, showAllWeeks]);
 
   // Sliced weekly data for chart: Hỗ trợ xem 4 tuần, 6 tuần, hoặc Xem tất cả tuần cùng lúc
   const slicedWeeklyData = useMemo(() => {
@@ -760,6 +830,38 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
               <span>{highlightOnly ? 'Đang lọc trọng điểm' : 'Mục trọng điểm'}</span>
             </button>
 
+            {/* Direct Week/Month Dropdown Selector */}
+            <div className="flex items-center gap-1 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-0.5 shadow-2xs">
+              <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              {selectionMode === 'week' ? (
+                <select
+                  aria-label="Chọn tuần xem hàng hư hỏng"
+                  value={targetDisplayWeek}
+                  onChange={(e) => handleSelectWeekSync(e.target.value)}
+                  className="bg-transparent text-indigo-950 text-xs font-bold py-0.5 pr-1 cursor-pointer focus:outline-none"
+                >
+                  {weeklyData.map(w => (
+                    <option key={`hdr-w-${w.label}`} value={w.label}>
+                      {w.label}{isSameWeek(w.label, initialPeriod.weekKey) ? ' (Hiện tại)' : ''}{isSameWeek(w.label, latestWeekWithData) && !isSameWeek(w.label, initialPeriod.weekKey) ? ' (Có dữ liệu)' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  aria-label="Chọn tháng xem hàng hư hỏng"
+                  value={selectedMonthLabel}
+                  onChange={(e) => handleSelectMonthSync(e.target.value)}
+                  className="bg-transparent text-indigo-950 text-xs font-bold py-0.5 pr-1 cursor-pointer focus:outline-none"
+                >
+                  {['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'].map(m => (
+                    <option key={`hdr-m-${m}`} value={m}>
+                      {m}{m === initialPeriod.monthLabel ? ' (Hiện tại)' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
             {/* Period Filter Toggle */}
             <button
               onClick={() => setFilterByPeriod(!filterByPeriod)}
@@ -768,10 +870,9 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                   ? 'bg-indigo-100 text-indigo-900 border-indigo-300' 
                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
-              title={filterByPeriod ? 'Đang lọc chi tiết theo giai đoạn được chọn trên biểu đồ' : 'Đang xem tất cả vật tư không phân biệt thời gian'}
+              title={filterByPeriod ? 'Bấm để xem toàn bộ vật tư không phân biệt tuần/tháng' : 'Đang xem tất cả — bấm để bật lọc theo tuần/tháng'}
             >
-              <Calendar className={`w-3.5 h-3.5 ${filterByPeriod ? 'text-indigo-600' : 'text-slate-400'}`} />
-              <span>{filterByPeriod ? `Lọc: ${selectionMode === 'week' ? selectedWeekLabel : selectedMonthLabel}` : 'Xem tất cả'}</span>
+              <span>{filterByPeriod ? `Đang lọc: ${selectionMode === 'week' ? targetDisplayWeek : selectedMonthLabel}` : 'Xem tất cả'}</span>
             </button>
 
             {/* Export Excel Template Button */}
@@ -904,14 +1005,14 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                       <button
                         onClick={jumpToLatest}
                         className={`px-1.5 py-0.5 rounded text-[10px] font-black transition-colors flex items-center gap-0.5 cursor-pointer ${
-                          isLatestInView && !showAllWeeks
+                          isSameWeek(targetDisplayWeek, initialPeriod.weekKey) && !showAllWeeks
                             ? 'bg-rose-100 text-rose-800 hover:bg-rose-200'
-                            : 'bg-rose-700 text-white hover:bg-rose-800 animate-pulse'
+                            : 'bg-rose-700 text-white hover:bg-rose-800'
                         }`}
-                        title="Xem tuần hiện tại / mới nhất"
+                        title={`Xem tuần hiện tại (${initialPeriod.weekKey})`}
                       >
                         <Sparkles className="w-2.5 h-2.5" />
-                        <span>Hiện tại ({latestWeekWithData})</span>
+                        <span>Hiện tại ({initialPeriod.weekKey})</span>
                       </button>
                     </div>
                   </div>
@@ -949,10 +1050,7 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                         barSize={dynamicBarSize}
                         onClick={(data) => {
                           if (data && data.label) {
-                            setSelectedWeekLabel(data.label);
-                            setSelectionMode('week');
-                            onWeekChange?.(data.label);
-                            onTimeFrameChange?.('week');
+                            handleSelectWeekSync(data.label);
                           }
                         }}
                         className="cursor-pointer"
@@ -1007,9 +1105,9 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                     <button
                       onClick={jumpToLatest}
                       className="flex items-center gap-1 font-black text-rose-700 hover:text-rose-900 transition-colors cursor-pointer text-[10px]"
-                      title={`Nhấp để nhảy đến tuần mới nhất hiện tại (${latestWeekWithData})`}
+                      title={`Nhấp để nhảy đến tuần hiện tại (${initialPeriod.weekKey})`}
                     >
-                      <span>Hiện tại ({latestWeekWithData}) ⏭</span>
+                      <span>Hiện tại ({initialPeriod.weekKey}) ⏭</span>
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping" />
                     </button>
                   </div>
@@ -1030,45 +1128,64 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                         />
                       </div>
 
-                      {/* Các mốc tuần có thể nhấp chuột trực tiếp để xem */}
-                      <div className="flex items-center justify-between text-[9px] font-bold text-slate-400 select-none overflow-x-auto py-0.5">
-                        {weeklyData.map((w, i) => {
-                          const isVisible = !showAllWeeks && i >= weekStartIndex && i < weekStartIndex + weeksToShow;
-                          const isLatest = isSameWeek(w.label, latestWeekWithData);
-                          const isSelected = isSameWeek(w.label, selectedWeekLabel);
-                          return (
-                            <button
-                              key={w.id || w.label}
-                              onClick={() => {
-                                scrollToWeek(w.label);
-                                onWeekChange?.(w.label);
-                                onTimeFrameChange?.('week');
-                              }}
-                              className={`px-1 py-0.5 rounded transition-all cursor-pointer ${
-                                isSelected
-                                  ? 'bg-rose-700 text-white font-black scale-105 shadow-2xs'
-                                  : isVisible
-                                  ? 'bg-rose-100 text-rose-800 font-black border border-rose-300'
-                                  : isLatest
-                                  ? 'text-rose-700 font-black underline bg-rose-50'
-                                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                              }`}
-                              title={`Tuần ${w.label}: ${w.value}M VND. Nhấp để cuộn và xem tuần này`}
-                            >
-                              {w.label}
-                            </button>
-                          );
-                        })}
+                      {/* Các mốc tuần dạng cuộn ngang 1 dòng gọn gàng */}
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => scrollContainerBy(milestoneScrollRef, -140)}
+                          className="p-0.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/80 shrink-0 cursor-pointer"
+                          title="Cuộn sang trái"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <div
+                          ref={milestoneScrollRef}
+                          className="flex items-center gap-1 text-[9px] font-bold text-slate-400 select-none overflow-x-auto flex-nowrap min-w-0 flex-1 py-0.5 scrollbar-none"
+                        >
+                          {weeklyData.map((w, i) => {
+                            const isVisible = !showAllWeeks && i >= weekStartIndex && i < weekStartIndex + weeksToShow;
+                            const isCurrentOp = isSameWeek(w.label, initialPeriod.weekKey);
+                            const isLatest = isSameWeek(w.label, latestWeekWithData);
+                            const isSelected = isSameWeek(w.label, targetDisplayWeek);
+                            return (
+                              <button
+                                key={w.id || w.label}
+                                data-active-pill={isSelected ? 'true' : undefined}
+                                onClick={() => handleSelectWeekSync(w.label)}
+                                className={`px-1.5 py-0.5 rounded transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                                  isSelected
+                                    ? 'bg-rose-700 text-white font-black shadow-2xs ring-1 ring-rose-300'
+                                    : isVisible
+                                    ? 'bg-rose-100 text-rose-800 font-black border border-rose-300'
+                                    : isCurrentOp || isLatest
+                                    ? 'text-rose-700 font-black underline bg-rose-50'
+                                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                }`}
+                                title={`Tuần ${w.label}: ${w.value}M VND. Nhấp để chọn và đồng bộ toàn báo cáo`}
+                              >
+                                {w.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => scrollContainerBy(milestoneScrollRef, 140)}
+                          className="p-0.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/80 shrink-0 cursor-pointer"
+                          title="Cuộn sang phải"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   )}
 
-                  {/* Cảnh báo / Gợi ý nổi bật nếu mục mới nhất đang nằm ngoài khung nhìn */}
+                  {/* Cảnh báo / Gợi ý nổi bật nếu mục mới nhất có dữ liệu đang nằm ngoài khung nhìn */}
                   {!showAllWeeks && !isLatestInView && (
                     <div 
-                      onClick={jumpToLatest}
-                      className="px-2 py-1 rounded-md bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold flex items-center justify-between cursor-pointer hover:bg-amber-100 transition-colors shadow-2xs animate-pulse"
-                      title={`Nhấp để kéo thanh trượt xem ngay ${latestWeekWithData}`}
+                      onClick={() => handleSelectWeekSync(latestWeekWithData)}
+                      className="px-2 py-1 rounded-md bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold flex items-center justify-between cursor-pointer hover:bg-amber-100 transition-colors shadow-2xs"
+                      title={`Nhấp để xem ngay tuần ${latestWeekWithData}`}
                     >
                       <span className="flex items-center gap-1.5">
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -1152,10 +1269,7 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                         barSize={32}
                         onClick={(data) => {
                           if (data && data.label) {
-                            setSelectedMonthLabel(data.label);
-                            setSelectionMode('month');
-                            onMonthChange?.(data.label);
-                            onTimeFrameChange?.('month');
+                            handleSelectMonthSync(data.label);
                           }
                         }}
                         className="cursor-pointer"
@@ -1200,67 +1314,114 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
           {/* === RIGHT COLUMN: EXCEL-STYLE TABLES & PARETO VIEW (7 / 12) === */}
           <div className="lg:col-span-7 flex flex-col space-y-3">
             
-            {/* STATUS BANNER: HỖ TRỢ LỌC TỰ ĐỘNG THEO TUẦN HOẶC THEO THÁNG DỰA VÀO DỮ LIỆU TUẦN */}
-            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white rounded-xl px-3.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm border border-slate-700 font-sans text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="flex h-2.5 w-2.5 relative shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                </span>
-                <div className="flex flex-col min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-extrabold text-amber-300 uppercase tracking-wide text-xs truncate">
-                      {filterByPeriod 
-                        ? (selectionMode === 'week' 
-                            ? `Linh Kiện Hư Hỏng: ${targetDisplayWeek}` 
-                            : `Linh Kiện Hư Hỏng: ${selectedMonthLabel} (Gồm ${getWeeksInMonth(selectedMonthLabel).join(', ')})`)
-                        : 'Tổng Hợp Tất Cả Các Tuần'
-                      }
-                    </span>
-                    {filterByPeriod && selectionMode === 'week' && matchWeek(targetDisplayWeek, latestWeekWithData) && (
-                      <span className="px-1.5 py-0.2 bg-red-600 text-white text-[9px] font-bold rounded">
-                        Mới nhất
-                      </span>
-                    )}
-                    {filterByPeriod && selectionMode === 'month' && (
-                      <span className="px-1.5 py-0.2 bg-indigo-600 text-white text-[9px] font-bold rounded">
-                        Lọc Tháng
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-slate-400 text-[10.5px] truncate">
-                    {filterByPeriod 
-                      ? (selectionMode === 'week'
-                          ? (matchWeek(targetDisplayWeek, 'W41')
-                              ? `Tuần 41 (01 - 11/Oct - Tuần đầu Tháng 10): Hiện tại chưa cập nhật hư hỏng (0 đ) • Tổ RMA tuần vừa qua không có SX/báo cáo`
-                              : matchWeek(targetDisplayWeek, 'W39')
-                                ? `Tuần 39 (18 - 24/Sep): Line RO đạt chuẩn 0 lỗi (0 đ) • Toàn bộ tổn thất thuộc Line Bếp Gas: ${formatCurrency(displayTotalBG)} đ`
-                                : displayTotalRO === 0 && displayTotalBG > 0
-                                  ? `${targetDisplayWeek}: Line RO đạt chuẩn 0 lỗi (0 đ) • Toàn bộ tổn thất thuộc Line Bếp Gas (${formatCurrency(displayTotalBG)} đ)`
-                                  : displayTotalBG === 0 && displayTotalRO > 0
-                                    ? `${targetDisplayWeek}: Line Bếp Gas đạt chuẩn 0 lỗi (0 đ) • Toàn bộ tổn thất thuộc Line RO (${formatCurrency(displayTotalRO)} đ)`
-                                    : displayTotalRO === 0 && displayTotalBG === 0
-                                      ? `${targetDisplayWeek}: Chưa cập nhật hư hỏng (0 đ)`
-                                      : `${targetDisplayWeek}: Phân rõ 2 dây chuyền - Line RO: ${formatCurrency(displayTotalRO)} đ (${filteredRO.length} mã) • Bếp Gas: ${formatCurrency(displayTotalBG)} đ (${filteredBG.length} mã)`)
-                          : (selectedMonthLabel === 'Tháng 10'
-                              ? `Dữ liệu Tháng 10 (Bắt đầu từ Tuần 41): Hiện tại Tuần 41 chưa cập nhật hư hỏng (0 đ) • Tổ RMA tuần vừa qua không có SX/báo cáo`
-                              : `Dữ liệu ${selectedMonthLabel}: Lọc tự động ${filteredRO.length + filteredBG.length} linh kiện từ các tuần ${getWeeksInMonth(selectedMonthLabel).join(', ')}`))
-                      : 'Đang xem toàn bộ danh mục linh kiện phát sinh qua các tuần'}
+            {/* STATUS BANNER: HỖ TRỢ LỌC TỰ ĐỘNG THEO TUẦN HOẶC THEO THÁNG & ĐỒNG BỘ BÁO CÁO TỔNG THỂ */}
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white rounded-xl px-3.5 py-2.5 flex flex-col gap-2 shadow-sm border border-slate-700 font-sans text-xs">
+              {/* Row 1: Trạng thái hiện tại + Bộ chọn nhanh Dropdown + Nút Xem tất cả */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="flex h-2.5 w-2.5 relative shrink-0">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                   </span>
+                  <div className="flex flex-col min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-extrabold text-amber-300 uppercase tracking-wide text-xs">
+                        {filterByPeriod 
+                          ? (selectionMode === 'week' 
+                              ? `Linh Kiện Hư Hỏng: ${targetDisplayWeek}` 
+                              : `Linh Kiện Hư Hỏng: ${selectedMonthLabel} (Gồm ${getWeeksInMonth(selectedMonthLabel).join(', ')})`)
+                          : 'Tổng Hợp Tất Cả Các Tuần'
+                        }
+                      </span>
+                      {filterByPeriod && selectionMode === 'week' && isSameWeek(targetDisplayWeek, initialPeriod.weekKey) && (
+                        <span className="px-1.5 py-0.2 bg-emerald-600 text-white text-[9px] font-bold rounded">
+                          Tuần hiện tại
+                        </span>
+                      )}
+                      {filterByPeriod && selectionMode === 'week' && matchWeek(targetDisplayWeek, latestWeekWithData) && !isSameWeek(targetDisplayWeek, initialPeriod.weekKey) && (
+                        <span className="px-1.5 py-0.2 bg-red-600 text-white text-[9px] font-bold rounded">
+                          Mới nhất có dữ liệu
+                        </span>
+                      )}
+                      {filterByPeriod && selectionMode === 'month' && (
+                        <span className="px-1.5 py-0.2 bg-indigo-600 text-white text-[9px] font-bold rounded">
+                          Lọc Tháng
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-slate-400 text-[10.5px]">
+                      {filterByPeriod 
+                        ? (selectionMode === 'week'
+                            ? (matchWeek(targetDisplayWeek, 'W41')
+                                ? `Tuần 41 (01 - 11/Oct - Tuần đầu Tháng 10): Hiện tại chưa cập nhật hư hỏng (0 đ) • Tổ RMA tuần vừa qua không có SX/báo cáo`
+                                : matchWeek(targetDisplayWeek, 'W39')
+                                  ? `Tuần 39 (18 - 24/Sep): Line RO đạt chuẩn 0 lỗi (0 đ) • Toàn bộ tổn thất thuộc Line Bếp Gas: ${formatCurrency(displayTotalBG)} đ`
+                                  : displayTotalRO === 0 && displayTotalBG > 0
+                                    ? `${targetDisplayWeek}: Line RO đạt chuẩn 0 lỗi (0 đ) • Toàn bộ tổn thất thuộc Line Bếp Gas (${formatCurrency(displayTotalBG)} đ)`
+                                    : displayTotalBG === 0 && displayTotalRO > 0
+                                      ? `${targetDisplayWeek}: Line Bếp Gas đạt chuẩn 0 lỗi (0 đ) • Toàn bộ tổn thất thuộc Line RO (${formatCurrency(displayTotalRO)} đ)`
+                                      : displayTotalRO === 0 && displayTotalBG === 0
+                                        ? `${targetDisplayWeek}: Chưa cập nhật hư hỏng (0 đ)`
+                                        : `${targetDisplayWeek}: Phân rõ 2 dây chuyền - Line RO: ${formatCurrency(displayTotalRO)} đ (${filteredRO.length} mã) • Bếp Gas: ${formatCurrency(displayTotalBG)} đ (${filteredBG.length} mã)`)
+                            : (selectedMonthLabel === 'Tháng 10'
+                                ? `Dữ liệu Tháng 10 (Bắt đầu từ Tuần 41): Hiện tại Tuần 41 chưa cập nhật hư hỏng (0 đ) • Tổ RMA tuần vừa qua không có SX/báo cáo`
+                                : `Dữ liệu ${selectedMonthLabel}: Lọc tự động ${filteredRO.length + filteredBG.length} linh kiện từ các tuần ${getWeeksInMonth(selectedMonthLabel).join(', ')}`))
+                        : 'Đang xem toàn bộ danh mục linh kiện phát sinh qua các tuần'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Controls bên phải Row 1: Select tuần nhanh + Nút Tất cả */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <select
+                    aria-label="Chọn tuần chi tiết"
+                    value={selectionMode === 'week' ? targetDisplayWeek : selectedMonthLabel}
+                    onChange={(e) => {
+                      if (selectionMode === 'week') {
+                        handleSelectWeekSync(e.target.value);
+                      } else {
+                        handleSelectMonthSync(e.target.value);
+                      }
+                    }}
+                    className="bg-slate-800 text-amber-300 text-[11px] font-bold px-2 py-1 rounded-lg border border-slate-600 cursor-pointer focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  >
+                    {selectionMode === 'week'
+                      ? weeklyData.map(w => (
+                          <option key={`banner-opt-${w.label}`} value={w.label}>
+                            {w.label}{isSameWeek(w.label, initialPeriod.weekKey) ? ' (Hiện tại)' : ''}
+                          </option>
+                        ))
+                      : ['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'].map(m => (
+                          <option key={`banner-mopt-${m}`} value={m}>
+                            {m}{m === initialPeriod.monthLabel ? ' (Hiện tại)' : ''}
+                          </option>
+                        ))
+                    }
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setFilterByPeriod(!filterByPeriod)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      !filterByPeriod
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-600'
+                    }`}
+                    title={filterByPeriod ? 'Xem toàn bộ vật tư các kỳ' : 'Bật lọc kỳ'}
+                  >
+                    {filterByPeriod ? 'Tất cả' : 'Bật Lọc'}
+                  </button>
                 </div>
               </div>
 
-              {/* Quick Filter Buttons: TUẦN & THÁNG */}
-              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              {/* Row 2: Thanh chọn nhanh Tuần / Tháng dạng cuộn ngang 1 dòng gọn gàng */}
+              <div className="flex items-center gap-1.5 pt-1.5 border-t border-slate-700/80 min-w-0">
                 {/* Chế độ lọc Tuần / Tháng */}
-                <div className="flex items-center bg-slate-800 p-0.5 rounded-lg border border-slate-600 text-[10px]">
+                <div className="flex items-center bg-slate-800 p-0.5 rounded-lg border border-slate-600 text-[10px] shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectionMode('week');
-                      setFilterByPeriod(true);
-                    }}
-                    className={`px-2 py-0.5 rounded font-bold transition-all ${
+                    onClick={() => handleSelectWeekSync(targetDisplayWeek)}
+                    className={`px-2 py-0.5 rounded font-bold transition-all cursor-pointer ${
                       filterByPeriod && selectionMode === 'week' 
                         ? 'bg-amber-400 text-slate-950 shadow-xs' 
                         : 'text-slate-300 hover:text-white'
@@ -1270,12 +1431,8 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectionMode('month');
-                      setFilterByPeriod(true);
-                      if (!selectedMonthLabel) setSelectedMonthLabel('Tháng 10');
-                    }}
-                    className={`px-2 py-0.5 rounded font-bold transition-all ${
+                    onClick={() => handleSelectMonthSync(selectedMonthLabel || initialPeriod.monthLabel)}
+                    className={`px-2 py-0.5 rounded font-bold transition-all cursor-pointer ${
                       filterByPeriod && selectionMode === 'month' 
                         ? 'bg-amber-400 text-slate-950 shadow-xs' 
                         : 'text-slate-300 hover:text-white'
@@ -1285,87 +1442,111 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                   </button>
                 </div>
 
-                {/* Danh sách nút theo chế độ */}
-                {selectionMode === 'week' ? (
-                  Array.from({ length: Math.max(13, initialPeriod.weekNum - 35) }, (_, idx) => `W${36 + idx}`).filter(w => availableWeeks.includes(w) || isSameWeek(w, latestWeekWithData) || isSameWeek(w, initialPeriod.weekKey) || parseInt(w.replace(/\D/g, ''), 10) >= 41).map(w => {
-                    const isLatest = isSameWeek(w, initialPeriod.weekKey) || isSameWeek(w, latestWeekWithData);
-                    const isSelected = filterByPeriod && isSameWeek(targetDisplayWeek, w);
-                    return (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => {
-                          setSelectedWeekLabel(w);
-                          setSelectionMode('week');
-                          setFilterByPeriod(true);
-                        }}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                          isSelected
-                            ? 'bg-amber-400 text-slate-950 shadow-xs ring-1 ring-amber-300'
-                            : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-600'
-                        }`}
-                        title={`Xem linh kiện hư hỏng của ${w}${isSameWeek(w, initialPeriod.weekKey) ? ' (Hiện tại)' : ''}`}
-                      >
-                        <span>{w}</span>
-                        {isLatest && (
-                          <span className="text-[8.5px] px-1 py-0 bg-red-600 text-white rounded font-sans font-black">
-                            ★
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                ) : (
-                  ['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'].map(m => {
-                    const isSelected = filterByPeriod && selectedMonthLabel === m;
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => {
-                          setSelectedMonthLabel(m);
-                          setSelectionMode('month');
-                          setFilterByPeriod(true);
-                        }}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                          isSelected
-                            ? 'bg-amber-400 text-slate-950 shadow-xs ring-1 ring-amber-300'
-                            : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-600'
-                        }`}
-                        title={`Lọc tất cả linh kiện thuộc ${m} (${getWeeksInMonth(m).join(', ')})`}
-                      >
-                        <span>{m}</span>
-                        {m === 'Tháng 10' && (
-                          <span className="text-[8.5px] px-1 py-0 bg-blue-600 text-white rounded font-sans font-black">
-                            W41-44
-                          </span>
-                        )}
-                        {m === 'Tháng 11' && (
-                          <span className="text-[8.5px] px-1 py-0 bg-emerald-600 text-white rounded font-sans font-black">
-                            W45-48
-                          </span>
-                        )}
-                        {m === 'Tháng 12' && (
-                          <span className="text-[8.5px] px-1 py-0 bg-purple-600 text-white rounded font-sans font-black">
-                            W49-52
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-
+                {/* Nút cuộn trái */}
                 <button
                   type="button"
-                  onClick={() => setFilterByPeriod(!filterByPeriod)}
-                  className={`px-2.5 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
-                    !filterByPeriod
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-600'
-                  }`}
-                  title={filterByPeriod ? 'Xem toàn bộ vật tư các kỳ' : 'Bật lọc kỳ'}
+                  onClick={() => scrollContainerBy(bannerScrollRef, -180)}
+                  className="p-1 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-600/80 shrink-0 cursor-pointer transition-colors"
+                  title="Cuộn sang trái"
                 >
-                  {filterByPeriod ? 'Tất cả' : 'Bật Lọc'}
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+
+                {/* Danh sách nút cuộn ngang 1 dòng */}
+                <div
+                  ref={bannerScrollRef}
+                  className="flex items-center gap-1 overflow-x-auto flex-nowrap min-w-0 flex-1 py-0.5 scrollbar-none"
+                >
+                  {selectionMode === 'week' ? (
+                    Array.from(
+                      new Set([
+                        ...Array.from({ length: Math.max(17, initialPeriod.weekNum - 35) }, (_, idx) => `W${36 + idx}`),
+                        ...availableWeeks.filter(w => parseInt(w.replace(/\D/g, ''), 10) >= 36),
+                        initialPeriod.weekKey,
+                      ])
+                    )
+                      .sort((a, b) => (parseInt(a.replace(/\D/g, ''), 10) || 0) - (parseInt(b.replace(/\D/g, ''), 10) || 0))
+                      .map(w => {
+                        const isCurrentOp = isSameWeek(w, initialPeriod.weekKey);
+                        const isLatestData = isSameWeek(w, latestWeekWithData);
+                        const isSelected = filterByPeriod && isSameWeek(targetDisplayWeek, w);
+                        return (
+                          <button
+                            key={w}
+                            type="button"
+                            data-active-pill={isSelected ? 'true' : undefined}
+                            onClick={() => handleSelectWeekSync(w)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                              isSelected
+                                ? isCurrentOp
+                                  ? 'bg-emerald-500 text-slate-950 shadow-xs ring-1 ring-emerald-300'
+                                  : 'bg-amber-400 text-slate-950 shadow-xs ring-1 ring-amber-300'
+                                : isCurrentOp
+                                  ? 'bg-emerald-900/70 text-emerald-200 hover:bg-emerald-800 border border-emerald-500/60'
+                                  : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-600'
+                            }`}
+                            title={`Xem linh kiện hư hỏng của ${w}${isCurrentOp ? ' (Tuần hiện tại)' : isLatestData ? ' (Tuần mới nhất có dữ liệu)' : ''}`}
+                          >
+                            <span>{w}</span>
+                            {isCurrentOp && (
+                              <span className="text-[8.5px] px-1 py-0 bg-emerald-600 text-white rounded font-sans font-black">
+                                HT
+                              </span>
+                            )}
+                            {!isCurrentOp && isLatestData && (
+                              <span className="text-[8.5px] px-1 py-0 bg-red-600 text-white rounded font-sans font-black">
+                                ★
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
+                  ) : (
+                    ['Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'].map(m => {
+                      const isSelected = filterByPeriod && selectedMonthLabel === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          data-active-pill={isSelected ? 'true' : undefined}
+                          onClick={() => handleSelectMonthSync(m)}
+                          className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                            isSelected
+                              ? 'bg-amber-400 text-slate-950 shadow-xs ring-1 ring-amber-300'
+                              : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-600'
+                          }`}
+                          title={`Lọc tất cả linh kiện thuộc ${m} (${getWeeksInMonth(m).join(', ')})`}
+                        >
+                          <span>{m}</span>
+                          {m === 'Tháng 10' && (
+                            <span className="text-[8.5px] px-1 py-0 bg-blue-600 text-white rounded font-sans font-black">
+                              W41-44
+                            </span>
+                          )}
+                          {m === 'Tháng 11' && (
+                            <span className="text-[8.5px] px-1 py-0 bg-emerald-600 text-white rounded font-sans font-black">
+                              W45-48
+                            </span>
+                          )}
+                          {m === 'Tháng 12' && (
+                            <span className="text-[8.5px] px-1 py-0 bg-purple-600 text-white rounded font-sans font-black">
+                              W49-52
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Nút cuộn phải */}
+                <button
+                  type="button"
+                  onClick={() => scrollContainerBy(bannerScrollRef, 180)}
+                  className="p-1 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-600/80 shrink-0 cursor-pointer transition-colors"
+                  title="Cuộn sang phải"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -1379,20 +1560,16 @@ export const Slide3DefectCostPresentation: React.FC<Slide3DefectCostPresentation
                   </span>
                   <span className="text-slate-400">Xem nhanh chi tiết từng tuần trong tháng:</span>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
                   {getWeeksInMonth(selectedMonthLabel).map(w => (
                     <button
                       key={`sub-${w}`}
                       type="button"
-                      onClick={() => {
-                        setSelectedWeekLabel(w);
-                        setSelectionMode('week');
-                        setFilterByPeriod(true);
-                      }}
+                      onClick={() => handleSelectWeekSync(w)}
                       className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-slate-200 border border-slate-600 transition-colors cursor-pointer"
                       title={`Chuyển sang xem chi tiết ${w}`}
                     >
-                      {w} {isSameWeek(w, 'W42') ? '★' : ''}
+                      {w} {isSameWeek(w, initialPeriod.weekKey) ? '(HT)' : isSameWeek(w, latestWeekWithData) ? '★' : ''}
                     </button>
                   ))}
                 </div>

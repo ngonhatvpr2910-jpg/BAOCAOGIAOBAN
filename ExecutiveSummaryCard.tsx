@@ -177,7 +177,6 @@ export const ExecutiveSummaryCard: React.FC<ExecutiveSummaryCardProps> = ({
     const m = getMonthForWeek(w);
     setInternalSelectedMonth(m);
     onWeekChange?.(w);
-    onMonthChange?.(m);
   };
 
   const handleSelectMonth = (m: string) => {

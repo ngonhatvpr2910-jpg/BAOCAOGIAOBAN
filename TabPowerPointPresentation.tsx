@@ -1353,7 +1353,7 @@ export const TabPowerPointPresentation: React.FC = () => {
             isFullscreen={false} 
             selectedWeek={selectedWeek}
             selectedMonth={selectedMonth}
-            timeFrame={presentationTimeFrame === 'week' ? 'week' : 'month'}
+            timeFrame={presentationTimeFrame === 'month' ? 'month' : 'week'}
             onWeekChange={handleWeekChangeSlide}
             onMonthChange={handleMonthChangeSlide}
             onTimeFrameChange={(tf) => {
@@ -1760,7 +1760,7 @@ export const TabPowerPointPresentation: React.FC = () => {
               isFullscreen={true} 
               selectedWeek={selectedWeek}
               selectedMonth={selectedMonth}
-              timeFrame={presentationTimeFrame === 'week' ? 'week' : 'month'}
+              timeFrame={presentationTimeFrame === 'month' ? 'month' : 'week'}
               onWeekChange={handleWeekChangeSlide}
               onMonthChange={handleMonthChangeSlide}
               onTimeFrameChange={(tf) => {
